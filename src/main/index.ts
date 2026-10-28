@@ -37,7 +37,6 @@ function initAutoUpdater(): void {
   ipcMain.on('updater:quitAndInstall', () => {
     autoUpdater.quitAndInstall()
   })
-  ipcMain.handle('updater:getReady', () => updateReadyVersion)
   ipcMain.handle('updater:check', async () => {
     // Already staged: re-announce it rather than re-running the download.
     if (updateReadyVersion) {
@@ -507,6 +506,8 @@ function createWindow(): void {
 app.whenReady().then(() => {
   electronApp.setAppUserModelId('com.limina')
 
+  // Registered in dev too — Root asks for it on every load.
+  ipcMain.handle('updater:getReady', () => updateReadyVersion)
   if (!is.dev) initAutoUpdater()
 
   if (is.dev) {
