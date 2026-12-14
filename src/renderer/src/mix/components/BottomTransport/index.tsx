@@ -20,6 +20,13 @@ function getSortedBoundaries(clips: Clip[]): number[] {
   return [...set].sort((a, b) => a - b)
 }
 
+function clipAt(clips: Clip[], t: number): Clip | null {
+  return clips.find((c) => {
+    const end = c.startTime + c.duration - c.trimStart - c.trimEnd
+    return t >= c.startTime && t < end
+  }) ?? null
+}
+
 function getEndTime(clips: Clip[]): number {
   if (clips.length === 0) return 0
   return Math.max(...clips.map((c) => c.startTime + c.duration - c.trimStart - c.trimEnd))
@@ -27,14 +34,15 @@ function getEndTime(clips: Clip[]): number {
 
 export function BottomTransport(): JSX.Element {
   const playing = useTransportStore((s) => s.playing)
-  const playhead = useTransportStore((s) => s.playhead)
   const masterVolume = useTransportStore((s) => s.masterVolume)
   const setMasterVolume = useTransportStore((s) => s.setMasterVolume)
   const tracks = useSessionStore((s) => s.tracks)
   const clips = useSessionStore((s) => s.clips)
   const [overlayOpen, setOverlayOpen] = useState(false)
 
-  const { downloading, downloadPercent, readyVersion } = useUpdaterStore()
+  const downloading = useUpdaterStore((s) => s.downloading)
+  const downloadPercent = useUpdaterStore((s) => s.downloadPercent)
+  const readyVersion = useUpdaterStore((s) => s.readyVersion)
   const [checkState, setCheckState] = useState<'idle' | 'checking' | 'upToDate'>('idle')
 
   const handleCheckForUpdates = useCallback(async (): Promise<void> => {
@@ -57,10 +65,10 @@ export function BottomTransport(): JSX.Element {
     }
   }, [checkState])
 
-  const currentClip = clips.find((c) => {
-    const end = c.startTime + c.duration - c.trimStart - c.trimEnd
-    return playhead >= c.startTime && playhead < end
-  }) ?? null
+  // The playhead moves every animation frame. Select only the id of the clip
+  // under it, so this bar re-renders when that changes rather than every frame.
+  const currentClipId = useTransportStore((s) => clipAt(clips, s.playhead)?.id ?? null)
+  const currentClip = currentClipId ? clips.find((c) => c.id === currentClipId) ?? null : null
 
   const handlePlayStop = useCallback(async () => {
     if (playing) audioEngine.pause()
@@ -121,7 +129,7 @@ export function BottomTransport(): JSX.Element {
           </button>
 
           <span className="font-mono text-xs tabular-nums text-gray-400 whitespace-nowrap pointer-events-none select-none">
-            {formatTime(playhead)}
+            <PlayheadTime />
             <span className="mx-1 text-gray-500">/</span>
             <span className="text-gray-500">{formatTime(endTime)}</span>
           </span>
@@ -246,6 +254,12 @@ export function BottomTransport(): JSX.Element {
       {overlayOpen && <NowPlayingOverlay onClose={() => setOverlayOpen(false)} />}
     </>
   )
+}
+
+// Re-renders only when the displayed text changes (tenths of a second).
+function PlayheadTime(): JSX.Element {
+  const text = useTransportStore((s) => formatTime(s.playhead))
+  return <>{text}</>
 }
 
 function TransportBtn({
