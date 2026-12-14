@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, ipcMain, clipboard, nativeImage, dialog } from 'electron'
+import { app, BrowserWindow, Menu, ipcMain, clipboard, nativeImage, dialog, session } from 'electron'
 import type { MenuItemConstructorOptions } from 'electron'
 import { join, extname, basename } from 'path'
 import { promises as fs, createReadStream, readFileSync } from 'fs'
@@ -147,6 +147,9 @@ function startAudioServer(): void {
 
     res.setHeader('Access-Control-Allow-Origin', '*')
     res.setHeader('Accept-Ranges', 'bytes')
+    // The port and token change every launch, so a cached response can never be
+    // reused — without this Chromium's disk cache filled with gigabytes of audio.
+    res.setHeader('Cache-Control', 'no-store')
 
     let filePath: string
     try { filePath = decodeURIComponent(url.pathname.slice(slash)) } catch {
@@ -234,6 +237,20 @@ function startAudioServer(): void {
     audioServerPort = (server.address() as AddressInfo).port
     console.log(`[audio server] listening on port ${audioServerPort}`)
   })
+}
+
+// Builds before the audio server sent `Cache-Control: no-store` left Chromium's
+// HTTP cache full of audio responses that can never be reused (their URLs carry
+// a per-launch port and token) — over 1GB on a working install. Clear it once.
+function purgeLegacyAudioCache(): void {
+  const flag = join(app.getPath('userData'), 'http-cache-purged-v1.flag')
+  fs.access(flag)
+    .catch(async () => {
+      await session.defaultSession.clearCache()
+      await fs.writeFile(flag, new Date().toISOString(), 'utf-8')
+      console.log('[cache] cleared legacy audio responses from the HTTP cache')
+    })
+    .catch((err: unknown) => console.error('[cache] purge failed:', err))
 }
 
 // Small waveform-bars icon shown under the cursor when dragging a library track.
@@ -527,6 +544,7 @@ app.whenReady().then(() => {
   }
 
   startAudioServer()
+  purgeLegacyAudioCache()
   // Base URL (port + secret token) the renderer prefixes onto file paths.
   ipcMain.handle('audio:getServerBase', () => `http://127.0.0.1:${audioServerPort}/${audioServerToken}`)
 
