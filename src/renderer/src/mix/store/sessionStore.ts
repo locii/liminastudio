@@ -8,15 +8,18 @@ import { pickTrackColor } from '../types'
 function computeCrossfades(clips: Clip[]): Clip[] {
   const byTrack = new Map<string, Clip[]>()
   for (const c of clips) {
-    if (!byTrack.has(c.trackId)) byTrack.set(c.trackId, [])
-    byTrack.get(c.trackId)!.push(c)
+    const list = byTrack.get(c.trackId)
+    if (list) list.push(c)
+    else byTrack.set(c.trackId, [c])
   }
 
-  // Reset only crossfadeIn/Out — never touch user-set fadeIn/fadeOut
-  const updated = clips.map((c) => ({ ...c, crossfadeIn: 0, crossfadeOut: 0 }))
+  // Crossfade lengths by clip id; clips absent from these maps get 0.
+  // Only crossfadeIn/Out are derived — user-set fadeIn/fadeOut are never touched.
+  const xIn = new Map<string, number>()
+  const xOut = new Map<string, number>()
 
   for (const trackClips of byTrack.values()) {
-    const sorted = [...trackClips].sort((a, b) => a.startTime - b.startTime)
+    const sorted = trackClips.length > 1 ? [...trackClips].sort((a, b) => a.startTime - b.startTime) : trackClips
     for (let i = 0; i < sorted.length - 1; i++) {
       const a = sorted[i]
       const b = sorted[i + 1]
@@ -25,14 +28,20 @@ function computeCrossfades(clips: Clip[]): Clip[] {
       const overlap = a.startTime + aEff - b.startTime
       if (overlap > 0.05) {
         const fade = Math.max(0.1, Math.min(overlap, Math.min(aEff / 2, bEff / 2)))
-        const ai = updated.findIndex((c) => c.id === a.id)
-        const bi = updated.findIndex((c) => c.id === b.id)
-        if (ai >= 0) updated[ai] = { ...updated[ai], crossfadeOut: fade }
-        if (bi >= 0) updated[bi] = { ...updated[bi], crossfadeIn: fade }
+        xOut.set(a.id, fade)
+        xIn.set(b.id, fade)
       }
     }
   }
-  return updated
+
+  // Return the same object for every clip whose crossfades are unchanged, so
+  // components given a clip (ClipBlock, lanes) can skip re-rendering. Copying
+  // every clip here meant each drag frame handed every clip a new object.
+  return clips.map((c) => {
+    const cin = xIn.get(c.id) ?? 0
+    const cout = xOut.get(c.id) ?? 0
+    return c.crossfadeIn === cin && c.crossfadeOut === cout ? c : { ...c, crossfadeIn: cin, crossfadeOut: cout }
+  })
 }
 
 // ── History ──────────────────────────────────────────────────────────────────
