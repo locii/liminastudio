@@ -27,17 +27,49 @@ function hasContent(catalogue: Catalogue): boolean {
   return (catalogue.watchedFolders?.length ?? 0) > 0 || fileCount(catalogue) > 0
 }
 
-async function rotateBackups(current: string): Promise<void> {
-  for (let i = BACKUP_COUNT - 1; i >= 1; i--) {
-    try {
-      const data = await fs.readFile(backupPath(i))
-      await fs.writeFile(backupPath(i + 1), data)
-    } catch { /* slot missing */ }
-  }
+const DAY_MS = 24 * 60 * 60 * 1000
+// A catalogue under half the size of the newest backup is more likely damaged
+// (e.g. cloud files read as missing) than deliberately pruned. Hold the backups
+// back for this long rather than rotating a good copy out.
+const SHRINK_RATIO = 0.5
+const SHRINK_HOLD_MS = 7 * DAY_MS
+
+async function mtimeAndSize(p: string): Promise<{ mtimeMs: number; size: number } | null> {
   try {
-    const data = await fs.readFile(current)
-    await fs.writeFile(backupPath(1), data)
-  } catch { /* current missing on first run */ }
+    const st = await fs.stat(p)
+    return { mtimeMs: st.mtimeMs, size: st.size }
+  } catch {
+    return null
+  }
+}
+
+/** Shift catalogue.N.json down a slot and copy the current catalogue into slot 1.
+ *  Without `force`, runs at most once a day — rotating on every load let a few
+ *  quick restarts turn all five backups into copies of the same file — and is
+ *  skipped while the current catalogue looks like a damaged, shrunken copy. */
+async function rotateBackups(current: string, opts: { force?: boolean } = {}): Promise<void> {
+  const cur = await mtimeAndSize(current)
+  if (!cur) return // nothing to back up on first run
+  const newest = await mtimeAndSize(backupPath(1))
+
+  if (!opts.force && newest) {
+    const age = Date.now() - newest.mtimeMs
+    if (age < DAY_MS) return
+    if (cur.size < newest.size * SHRINK_RATIO && age < SHRINK_HOLD_MS) {
+      console.warn(`[catalogue] not rotating backups: catalogue is ${cur.size} bytes vs ${newest.size} in the newest backup`)
+      return
+    }
+  }
+
+  // Renames are atomic and copy no data; only slot 1 needs a real copy.
+  for (let i = BACKUP_COUNT - 1; i >= 1; i--) {
+    try { await fs.rename(backupPath(i), backupPath(i + 1)) } catch { /* slot missing */ }
+  }
+  await fs.copyFile(current, backupPath(1))
+  // copyFile keeps the source's mtime on macOS; slot 1's mtime must record when
+  // the rotation happened, since that's what the once-a-day check reads.
+  const now = new Date()
+  await fs.utimes(backupPath(1), now, now)
 }
 
 /** Legacy app dirs that may hold a richer library catalogue. Ordered by priority
@@ -86,7 +118,7 @@ export function registerCatalogueHandlers(): void {
       if (legacy && fileCount(legacy.catalogue) > (current ? fileCount(current) : 0)) {
         console.log(`[catalogue] migrating from ${legacy.path} (${fileCount(legacy.catalogue)} files vs current ${(current ? fileCount(current) : 0)} files)`)
         // Back up the current catalogue before overwriting.
-        if (current) rotateBackups(path).catch(() => {})
+        if (current) await rotateBackups(path, { force: true }).catch(() => {})
         const legacyJson = JSON.stringify(legacy.catalogue, null, 2)
         await fs.writeFile(path, legacyJson, 'utf-8')
         await writeMigrationFlag()
