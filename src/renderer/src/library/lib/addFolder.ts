@@ -31,6 +31,11 @@ export async function addFolder(folderPath?: string): Promise<boolean> {
     if (result.errors.length > 0) console.warn('[scan] errors', result.errors)
     // A real folder now exists — clear dev-skip-load so restarts load normally.
     useUIStore.getState().setDevSkipLoad(false)
+    // The onboarding preview (devForceEmpty) hides every watched folder, so
+    // leaving it on would trap the user on the setup screen: "Apply matches"
+    // and "Skip for now" close it, but the Library still looks empty and the
+    // setup screen comes straight back. Adding a folder completes the preview.
+    if (useUIStore.getState().devForceEmpty) useUIStore.setState({ devForceEmpty: false })
     return true
   } catch (err) {
     console.error('[scan] failed to add folder', path, err)
