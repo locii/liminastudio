@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron'
+import { inTurn } from '../inTurn'
 import { loadToken, mfbRequest, requireToken } from '../mfbClient'
 import { bestMatch, rankMatches } from '../trackMatcher'
 import type { CatalogueTrack, MatchEntry } from '../trackMatcher'
@@ -7,6 +8,10 @@ import type { MfbSearchResult, MfbTrackDetail, SpotifySearchCandidate } from '..
 /** Matching runs in the background, so it can wait out the service's whole
  *  one-minute limit instead of recording a match without its tags. */
 const MATCH_RETRY_WAIT_MS = 65_000
+
+/** The service allows 180 requests a minute per user and briefly blocks bursts.
+ *  This leaves room for the background sync and for whatever the user does. */
+const MATCH_REQUEST_GAP_MS = 500
 
 let catalogueCache: CatalogueTrack[] | null = null
 let catalogueCacheTime = 0
@@ -65,15 +70,21 @@ export function registerMfbMatchHandlers(): void {
     const token = await loadToken()
     const THRESHOLD = 0.25
 
-    return Promise.all(entries.map(async (entry) => {
+    const scored = entries.map((entry) => {
       const { track: bestTrack, score: bestScore } = bestMatch(entry, catalogue)
       console.log(
         '[mfb:match]',
         entry.filename,
         bestTrack && bestScore >= THRESHOLD ? `→ "${bestTrack.title}" (${bestScore.toFixed(2)})` : `no match (best: ${bestScore.toFixed(2)})`
       )
-      if (bestScore < THRESHOLD || !bestTrack) return { id: entry.id, track: null, confidence: bestScore }
+      return { entry, bestTrack: bestScore >= THRESHOLD ? bestTrack : null, bestScore }
+    })
+    const unmatched = scored
+      .filter((s) => !s.bestTrack)
+      .map((s) => ({ id: s.entry.id, track: null, confidence: s.bestScore }))
+    const found = scored.flatMap(({ entry, bestTrack, bestScore }) => (bestTrack ? [{ entry, bestTrack, bestScore }] : []))
 
+    const matched = await inTurn(found, MATCH_REQUEST_GAP_MS, async ({ entry, bestTrack, bestScore }) => {
       try {
         const full = await mfbRequest<MfbTrackDetail>('GET', `/tracks/${bestTrack.id}`, { token, retryWaitMs: MATCH_RETRY_WAIT_MS })
         return {
@@ -107,7 +118,8 @@ export function registerMfbMatchHandlers(): void {
           confidence: bestScore,
         }
       }
-    }))
+    })
+    return [...matched, ...unmatched]
   })
 
   ipcMain.handle('mfb:rankMatches', async (_, entry: MatchEntry) => {

@@ -60,16 +60,22 @@ export function WaveformPreview({ fileId, filePath, duration, peaks, sampleRate,
     return () => ro.disconnect()
   }, [])
 
-  // Fetch waveform peaks if not cached
+  // Fetch waveform peaks if not cached. Tried once each time a file is shown:
+  // a missing or online-only file gives none, and must not be retried in a loop.
   useEffect(() => {
-    if (peaks.length > 0 || loadingPeaks) return
+    if (peaks.length > 0) return
+    let current = true
     setLoadingPeaks(true)
     window.electronAPI
       .getLibraryPeaks(filePath, 800)
-      .then((p) => updateFile(fileId, { peaks: p }))
+      .then((p) => { if (p.length > 0) updateFile(fileId, { peaks: p }) })
       .catch(console.error)
-      .finally(() => setLoadingPeaks(false))
-  }, [fileId, filePath, peaks.length, loadingPeaks, updateFile])
+      .finally(() => { if (current) setLoadingPeaks(false) })
+    return () => {
+      current = false
+      setLoadingPeaks(false)
+    }
+  }, [fileId, filePath, peaks.length, updateFile])
 
   // Create audio element; replace when file changes
   useEffect(() => {

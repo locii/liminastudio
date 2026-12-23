@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.5.0
+
+- **Your work is safer** — Quitting, closing the window, installing an update, or opening another mix now asks about unsaved changes first. If the app closes unexpectedly, your unsaved mix is offered back at the next launch. "Open in Mix" and Import no longer remember the previous mix's file, so ⌘S can't save the new set over the old one, and cancelling "Save first" really does stop.
+- **Collect Files and Export as ZIP keep everything** — Sections, the session label and lane heights used to be dropped. Doing either from a playlist now uses the mix you saved, instead of replacing your edits with a fresh one.
+- **Exports sound like what you hear** — Volume automation is now included, mono files are no longer about 3 dB quieter, and a track that's both muted and soloed no longer silences the rest. A cancelled or failed export no longer deletes the file it was replacing.
+- **Fade curves stay put** — Library fade curves were changing by themselves each time the app opened. That's fixed, and curves stuck at either extreme are reset once to the default. If you'd set some to an extreme on purpose, set them again. Mixes you've already saved aren't changed.
+- **Open in Mix is much faster** — About six times faster in our test with ten tracks that had no cue points. Fades for those tracks are measured in a new way, so a few may start or end a little differently.
+- **A calmer Library** — Matching, syncing and scans run once per launch or sign-in and carry on while you work elsewhere, instead of starting again on every visit. Matching also paces itself, so it no longer crowds out what you're doing or saves matches without their tags.
+- **Better Music for Breathwork matches** — Your own tags survive a new match or a re-index, and applying one no longer replaces real audio features with empty ones. Bandcamp links now appear on new matches; for existing ones, run "Rescan Audio Features". "Find on MFB" in Mix returns results again, and syncing a clip no longer erases its artist.
+- **Search by title** — Library search now finds tracks by title as well as file name, artist, album and tags.
+- **Smoother Mix editing** — Undoing an added clip takes one press instead of up to three, clicking a clip no longer marks the mix as changed, and zooming no longer re-reads your files. The timeline and Library list redraw less while you work.
+- **Keyboard fixes** — Shortcuts no longer act behind an open dialog, where Delete could remove a clip. Every dialog closes with Escape, and ⌘1 works from Home.
+- **Less disk space, better backups** — Limina no longer stores hidden copies of audio you've played, and clears out old ones, which had reached over 1 GB on one Mac. Library backups now rotate once a day, so a few quick restarts can't push out the good ones.
+- **Smaller fixes** — A track whose file is missing no longer keeps trying to load its waveform. A suggested match's preview stops when you move to another track. The track menu's "Copy file path" is now "Copy file", which is what it does.
+- **Under the hood** — A large tidy-up of the code, with automated checks before every release.
+
 ## v1.4.4
 
 - **Update prompt shows up everywhere** — When a new version finishes downloading, the "Restart to install" prompt now appears whichever screen you're on. Before, it could be missed if the download finished while you were on Home or Playlists, and clicking the version number didn't bring it back.
