@@ -1,6 +1,7 @@
-import { useEffect } from 'react'
 import { useLibraryStore } from '../store/libraryStore'
 import type { MfbRefreshItem } from '../store/libraryStore'
+import { Dialog } from '../../ui/Dialog'
+import { CloseButton } from '../../ui/CloseButton'
 
 interface Props {
   onClose: () => void
@@ -38,62 +39,46 @@ export function SyncLog({ onClose, onSelectFile }: Props): JSX.Element {
   const failed = items.filter((i) => i.status === 'failed').length
   const queued = items.filter((i) => i.status === 'queued').length
 
-  useEffect(() => {
-    function onKey(e: KeyboardEvent): void {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
   return (
-    <div
-      className="flex fixed inset-0 z-50 justify-center items-center bg-black/60"
-      onMouseDown={onClose}
+    <Dialog
+      onClose={onClose}
+      label="Sync log"
+      className="w-[480px] max-h-[70vh] rounded-lg"
     >
-      <div
-        className="relative w-[480px] max-h-[70vh] flex flex-col rounded-lg border border-surface-border bg-surface-panel shadow-2xl"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex justify-between items-center px-4 py-3 border-b border-surface-border shrink-0">
-          <span className="text-[11px] font-semibold text-gray-300 uppercase tracking-wider">MFB Sync Log</span>
-          <div className="flex gap-3 items-center">
-            <span className="text-[10px] text-gray-500 tabular-nums">
-              {running ? `${done}/${total} · ` : ''}{synced} synced{failed > 0 ? ` · ${failed} failed` : ''}{queued > 0 ? ` · ${queued} queued` : ''}
-            </span>
-            <button type="button" onClick={onClose} aria-label="Close" title="Close" className="text-gray-500 transition-colors hover:text-gray-300">
-              <svg className="w-3 h-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-                <path d="M2 2l8 8M10 2l-8 8" />
-              </svg>
-            </button>
-          </div>
-        </div>
-
-        <div className="overflow-y-auto flex-1">
-          <p className="px-4 pt-3 pb-1 text-[10px] text-gray-500 uppercase tracking-wider">
-            Refreshing audio features &amp; tags — {total}
-          </p>
-          {items.map((it) => (
-            <div
-              key={it.fileId}
-              className="flex items-center gap-2.5 px-4 py-1.5 hover:bg-surface-hover transition-colors cursor-pointer group"
-              onClick={() => { onSelectFile(it.fileId); onClose() }}
-            >
-              {STATUS_ICON[it.status]}
-              <div className="flex-1 min-w-0">
-                <p className={`text-[11px] truncate ${it.status === 'queued' ? 'text-gray-500' : 'text-gray-300'}`}>{it.title}</p>
-                {it.fileName !== it.title && <p className="text-[10px] text-gray-500 truncate">{it.fileName}</p>}
-              </div>
-              <span className="text-[9px] uppercase tracking-wider text-gray-500 opacity-0 group-hover:opacity-100 shrink-0">View</span>
-            </div>
-          ))}
-          {items.length === 0 && (
-            <p className="px-4 py-6 text-[11px] text-gray-500 text-center">No sync activity — nothing matched to refresh.</p>
-          )}
-          <div className="h-3" />
+      {/* Header */}
+      <div className="flex justify-between items-center px-4 py-3 border-b border-surface-border shrink-0">
+        <span className="text-[11px] font-semibold text-gray-300 uppercase tracking-wider">MFB Sync Log</span>
+        <div className="flex gap-3 items-center">
+          <span className="text-[10px] text-gray-500 tabular-nums">
+            {running ? `${done}/${total} · ` : ''}{synced} synced{failed > 0 ? ` · ${failed} failed` : ''}{queued > 0 ? ` · ${queued} queued` : ''}
+          </span>
+          <CloseButton onClick={onClose} size="w-3 h-3" />
         </div>
       </div>
-    </div>
+
+      <div className="overflow-y-auto flex-1">
+        <p className="px-4 pt-3 pb-1 text-[10px] text-gray-500 uppercase tracking-wider">
+          Refreshing audio features &amp; tags — {total}
+        </p>
+        {items.map((it) => (
+          <div
+            key={it.fileId}
+            className="flex items-center gap-2.5 px-4 py-1.5 hover:bg-surface-hover transition-colors cursor-pointer group"
+            onClick={() => { onSelectFile(it.fileId); onClose() }}
+          >
+            {STATUS_ICON[it.status]}
+            <div className="flex-1 min-w-0">
+              <p className={`text-[11px] truncate ${it.status === 'queued' ? 'text-gray-500' : 'text-gray-300'}`}>{it.title}</p>
+              {it.fileName !== it.title && <p className="text-[10px] text-gray-500 truncate">{it.fileName}</p>}
+            </div>
+            <span className="text-[9px] uppercase tracking-wider text-gray-500 opacity-0 group-hover:opacity-100 shrink-0">View</span>
+          </div>
+        ))}
+        {items.length === 0 && (
+          <p className="px-4 py-6 text-[11px] text-gray-500 text-center">No sync activity — nothing matched to refresh.</p>
+        )}
+        <div className="h-3" />
+      </div>
+    </Dialog>
   )
 }

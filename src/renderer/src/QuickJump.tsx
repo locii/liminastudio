@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLibraryStore } from './library/store/libraryStore'
 import { useUIStore } from './uiStore'
-import { useDialog } from './useDialog'
 import { isEditableFocused } from './isEditableFocused'
 import { buildSidebarTags } from './library/components/FolderPanel'
 import * as actions from './workspaceActions'
 import type { Workspace } from './workspaceActions'
+import { Dialog } from './ui/Dialog'
 
 /**
  * Cmd/Ctrl+K quick-jump palette: one search box for tracks, playlists, recorded
@@ -44,7 +44,6 @@ export function QuickJump(): JSX.Element | null {
   const [recentMixes, setRecentMixes] = useState<string[]>([])
   const listRef = useRef<HTMLDivElement>(null)
   const close = (): void => setOpen(false)
-  const { ref: dialogRef, dialogProps } = useDialog(open, close)
 
   const files = useLibraryStore((s) => s.files)
   const playlists = useLibraryStore((s) => s.playlists)
@@ -151,55 +150,52 @@ export function QuickJump(): JSX.Element | null {
 
   let lastGroup = ''
   return (
-    <div className="fixed inset-0 z-[600] flex items-start justify-center pt-[12vh] bg-black/50" onMouseDown={close}>
-      <div
-        ref={dialogRef}
-        {...dialogProps}
-        aria-label="Quick jump"
-        onMouseDown={(e) => e.stopPropagation()}
-        className="flex flex-col w-[560px] max-h-[65vh] overflow-hidden rounded-xl border border-surface-border bg-surface-panel shadow-2xl shadow-black/60"
-      >
-        <div className="flex items-center gap-2 px-4 border-b shrink-0 border-surface-border">
-          <svg className="w-4 h-4 text-gray-500 shrink-0" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-            <circle cx="5" cy="5" r="3.5" /><path d="M8 8l2.5 2.5" />
-          </svg>
-          <input
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={onInputKey}
-            placeholder="Jump to a track, playlist, session, mix, tag…"
-            className="flex-1 py-3 text-sm text-gray-100 bg-transparent outline-none placeholder:text-gray-500"
-          />
-          <kbd className="text-[10px] text-gray-500 border border-surface-border rounded px-1.5 py-0.5">esc</kbd>
-        </div>
-        <div ref={listRef} role="listbox" className="flex-1 min-h-0 py-1 overflow-y-auto">
-          {results.length === 0 && <p className="px-4 py-6 text-center text-[12px] text-gray-500">No matches</p>}
-          {results.map((r, i) => {
-            const heading = r.group !== lastGroup ? r.group : null
-            lastGroup = r.group
-            return (
-              <div key={r.id}>
-                {heading && (
-                  <div className="px-4 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-widest text-gray-500">{heading}</div>
-                )}
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={i === active}
-                  data-qj-index={i}
-                  onMouseMove={() => setActive(i)}
-                  onClick={() => runAt(i)}
-                  className={`flex items-center w-full gap-3 px-4 py-2 text-left ${i === active ? 'bg-accent/15' : ''}`}
-                >
-                  <span className={`flex-1 min-w-0 text-[13px] truncate ${i === active ? 'text-white' : 'text-gray-200'}`}>{r.title}</span>
-                  {r.sub && <span className="text-[11px] text-gray-500 truncate max-w-[45%]">{r.sub}</span>}
-                </button>
-              </div>
-            )
-          })}
-        </div>
+    <Dialog
+      onClose={close}
+      label="Quick jump"
+      className="w-[560px] max-h-[65vh] overflow-hidden rounded-xl shadow-black/60"
+      backdropClassName="z-[600] items-start pt-[12vh] bg-black/50"
+    >
+      <div className="flex items-center gap-2 px-4 border-b shrink-0 border-surface-border">
+        <svg className="w-4 h-4 text-gray-500 shrink-0" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+          <circle cx="5" cy="5" r="3.5" /><path d="M8 8l2.5 2.5" />
+        </svg>
+        <input
+          autoFocus
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={onInputKey}
+          placeholder="Jump to a track, playlist, session, mix, tag…"
+          className="flex-1 py-3 text-sm text-gray-100 bg-transparent outline-none placeholder:text-gray-500"
+        />
+        <kbd className="text-[10px] text-gray-500 border border-surface-border rounded px-1.5 py-0.5">esc</kbd>
       </div>
-    </div>
+      <div ref={listRef} role="listbox" className="flex-1 min-h-0 py-1 overflow-y-auto">
+        {results.length === 0 && <p className="px-4 py-6 text-center text-[12px] text-gray-500">No matches</p>}
+        {results.map((r, i) => {
+          const heading = r.group !== lastGroup ? r.group : null
+          lastGroup = r.group
+          return (
+            <div key={r.id}>
+              {heading && (
+                <div className="px-4 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-widest text-gray-500">{heading}</div>
+              )}
+              <button
+                type="button"
+                role="option"
+                aria-selected={i === active}
+                data-qj-index={i}
+                onMouseMove={() => setActive(i)}
+                onClick={() => runAt(i)}
+                className={`flex items-center w-full gap-3 px-4 py-2 text-left ${i === active ? 'bg-accent/15' : ''}`}
+              >
+                <span className={`flex-1 min-w-0 text-[13px] truncate ${i === active ? 'text-white' : 'text-gray-200'}`}>{r.title}</span>
+                {r.sub && <span className="text-[11px] text-gray-500 truncate max-w-[45%]">{r.sub}</span>}
+              </button>
+            </div>
+          )
+        })}
+      </div>
+    </Dialog>
   )
 }

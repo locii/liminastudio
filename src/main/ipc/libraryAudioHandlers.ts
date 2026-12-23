@@ -1,8 +1,10 @@
 import { ipcMain } from 'electron'
-import { spawn } from 'child_process'
-import ffmpegPath from 'ffmpeg-static'
 import type { MfbAudioFeatures } from '../../shared/types'
 import { deriveAudioFeatures } from '../../shared/deriveAudioFeatures'
+import { cachedJson, fileDuration } from '../decodeCache'
+import { decodeMonoAll, runFfmpeg } from '../ffmpeg'
+import { analyzeTransitions } from '../transitions'
+import type { Transitions } from '../transitions'
 
 export function registerLibraryAudioHandlers(): void {
   ipcMain.handle(
@@ -27,22 +29,11 @@ export function registerLibraryAudioHandlers(): void {
   )
 
   ipcMain.handle('audio:getFileDuration', async (_, filePath: string): Promise<number> => {
-    return new Promise((resolve) => {
-      const bin = (ffmpegPath as string).replace('app.asar', 'app.asar.unpacked')
-      if (!bin) { resolve(0); return }
-      // Resample to 8kHz mono and count raw output bytes — bypasses any WAV header size bugs.
-      // Duration = (16-bit samples at 8000 Hz) = byteCount / 2 / 8000
-      const proc = spawn(bin, [
-        '-v', 'quiet', '-i', filePath,
-        '-ac', '1', '-filter:a', 'aresample=8000',
-        '-map', '0:a', '-c:a', 'pcm_s16le', '-f', 's16le', 'pipe:1',
-      ])
-      let byteCount = 0
-      proc.stdout.on('data', (c: Buffer) => { byteCount += c.byteLength })
-      proc.stderr.on('data', () => {})
-      proc.on('error', () => resolve(0))
-      proc.on('close', () => resolve(byteCount / 2 / 8000))
-    })
+    return fileDuration(filePath)
+  })
+
+  ipcMain.handle('audio:analyzeTransitions', async (_, filePath: string): Promise<Transitions> => {
+    return cachedJson(filePath, 'transitions', () => analyzeTransitions(filePath), (t) => t.duration > 0)
   })
 }
 
@@ -62,60 +53,44 @@ export interface CueAnalysis {
  * very start / all the way to the end, the corresponding cue is left null and
  * the engine's default fade window applies.
  */
-function analyzeCues(filePath: string): Promise<CueAnalysis> {
-  return new Promise((resolve) => {
-    const bin = (ffmpegPath as string).replace('app.asar', 'app.asar.unpacked')
-    if (!bin) { resolve({ introEndMs: null, outroStartMs: null }); return }
+async function analyzeCues(filePath: string): Promise<CueAnalysis> {
+  const none: CueAnalysis = { introEndMs: null, outroStartMs: null }
+  const SR = 8000
+  const samples = await decodeMonoAll(filePath, SR).then((r) => r.samples, () => new Int16Array(0))
+  if (samples.length < 2) return none
 
-    const SR = 8000
-    const proc = spawn(bin, [
-      '-v', 'quiet', '-i', filePath,
-      '-ac', '1', '-filter:a', `aresample=${SR}`,
-      '-map', '0:a', '-c:a', 'pcm_s16le', '-f', 's16le', 'pipe:1',
-    ])
-    const chunks: Buffer[] = []
-    proc.stdout.on('data', (c: Buffer) => chunks.push(c))
-    proc.stderr.on('data', () => {})
-    proc.on('error', () => resolve({ introEndMs: null, outroStartMs: null }))
-    proc.on('close', () => {
-      const raw = Buffer.concat(chunks)
-      if (raw.byteLength < 4) { resolve({ introEndMs: null, outroStartMs: null }); return }
-      const samples = new Int16Array(raw.buffer, raw.byteOffset, Math.floor(raw.byteLength / 2))
+  const WIN = Math.round(SR * 0.1) // 100ms windows
+  const winMs = 100
+  const rms: number[] = []
+  for (let start = 0; start < samples.length; start += WIN) {
+    const end = Math.min(start + WIN, samples.length)
+    let sum = 0
+    for (let j = start; j < end; j++) { const v = samples[j] / 32768; sum += v * v }
+    rms.push(Math.sqrt(sum / Math.max(1, end - start)))
+  }
+  if (rms.length < 3) return none
 
-      const WIN = Math.round(SR * 0.1) // 100ms windows
-      const winMs = 100
-      const rms: number[] = []
-      for (let start = 0; start < samples.length; start += WIN) {
-        const end = Math.min(start + WIN, samples.length)
-        let sum = 0
-        for (let j = start; j < end; j++) { const v = samples[j] / 32768; sum += v * v }
-        rms.push(Math.sqrt(sum / Math.max(1, end - start)))
-      }
-      if (rms.length < 3) { resolve({ introEndMs: null, outroStartMs: null }); return }
+  // Reference level = 85th percentile of windowed RMS.
+  const sorted = [...rms].sort((a, b) => a - b)
+  const ref = sorted[Math.floor(sorted.length * 0.85)] || 0
+  if (ref <= 0) return none
+  const thresh = Math.max(0.02, ref * 0.35)
 
-      // Reference level = 85th percentile of windowed RMS.
-      const sorted = [...rms].sort((a, b) => a - b)
-      const ref = sorted[Math.floor(sorted.length * 0.85)] || 0
-      if (ref <= 0) { resolve({ introEndMs: null, outroStartMs: null }); return }
-      const thresh = Math.max(0.02, ref * 0.35)
+  const active = (i: number): boolean => rms[i] >= thresh
+  const n = rms.length
 
-      const active = (i: number): boolean => rms[i] >= thresh
-      const n = rms.length
+  // First sustained-active window (3 consecutive) = end of intro build.
+  let firstActive = -1
+  for (let i = 0; i < n; i++) {
+    if (active(i) && active(Math.min(i + 1, n - 1)) && active(Math.min(i + 2, n - 1))) { firstActive = i; break }
+  }
+  // Last active window = start of outro/tail.
+  let lastActive = -1
+  for (let i = n - 1; i >= 0; i--) { if (active(i)) { lastActive = i; break } }
 
-      // First sustained-active window (3 consecutive) = end of intro build.
-      let firstActive = -1
-      for (let i = 0; i < n; i++) {
-        if (active(i) && active(Math.min(i + 1, n - 1)) && active(Math.min(i + 2, n - 1))) { firstActive = i; break }
-      }
-      // Last active window = start of outro/tail.
-      let lastActive = -1
-      for (let i = n - 1; i >= 0; i--) { if (active(i)) { lastActive = i; break } }
-
-      const introEndMs = firstActive > 1 ? firstActive * winMs : null
-      const outroStartMs = (lastActive >= 0 && lastActive < n - 2) ? (lastActive + 1) * winMs : null
-      resolve({ introEndMs, outroStartMs })
-    })
-  })
+  const introEndMs = firstActive > 1 ? firstActive * winMs : null
+  const outroStartMs = (lastActive >= 0 && lastActive < n - 2) ? (lastActive + 1) * winMs : null
+  return { introEndMs, outroStartMs }
 }
 
 // Reccobeats analysis endpoint — same fallback MFB uses server-side. Accepts a
@@ -251,62 +226,35 @@ function parseBaseFeatures(json: unknown): BaseFeatures | null {
 }
 
 /** ffmpeg: extract a CLIP_SECONDS mp3 clip starting at startSec as a Buffer. */
-function extractClip(filePath: string, startSec: number): Promise<Buffer | null> {
-  return new Promise((resolve) => {
-    const bin = (ffmpegPath as string).replace('app.asar', 'app.asar.unpacked')
-    if (!bin) { resolve(null); return }
-    const start = Number.isFinite(startSec) && startSec > 0 ? startSec : 0
-    const proc = spawn(bin, [
-      '-v', 'quiet',
-      '-ss', start.toFixed(2), '-t', String(CLIP_SECONDS), '-i', filePath,
-      '-ac', '2', '-b:a', '128k', '-f', 'mp3', 'pipe:1',
-    ])
-    const chunks: Buffer[] = []
-    proc.stdout.on('data', (c: Buffer) => chunks.push(c))
-    proc.stderr.on('data', () => {})
-    proc.on('error', () => resolve(null))
-    proc.on('close', () => resolve(chunks.length ? Buffer.concat(chunks) : null))
-  })
+async function extractClip(filePath: string, startSec: number): Promise<Buffer | null> {
+  const start = Number.isFinite(startSec) && startSec > 0 ? startSec : 0
+  const chunks: Buffer[] = []
+  await runFfmpeg([
+    '-v', 'quiet',
+    '-ss', start.toFixed(2), '-t', String(CLIP_SECONDS), '-i', filePath,
+    '-ac', '2', '-b:a', '128k', '-f', 'mp3', 'pipe:1',
+  ], (c) => chunks.push(c)).catch(() => {})
+  return chunks.length ? Buffer.concat(chunks) : null
 }
 
-function extractPeaks(filePath: string, numPeaks: number): Promise<number[]> {
-  return new Promise((resolve, reject) => {
-    const bin = (ffmpegPath as string).replace('app.asar', 'app.asar.unpacked')
-    if (!bin) { reject(new Error('ffmpeg not found')); return }
-
-    const args = [
-      '-v', 'error', '-i', filePath,
-      '-ac', '1', '-filter:a', 'aresample=8000',
-      '-map', '0:a', '-c:a', 'pcm_s16le', '-f', 's16le', 'pipe:1',
-    ]
-    const proc = spawn(bin, args)
-    const chunks: Buffer[] = []
-    let stderr = ''
-    proc.stdout.on('data', (c: Buffer) => chunks.push(c))
-    proc.stderr.on('data', (c: Buffer) => { stderr += c.toString() })
-    proc.on('error', reject)
-    proc.on('close', (code) => {
-      if (code !== 0 && chunks.length === 0) {
-        const detail = stderr.trim().split('\n').pop() || 'unknown error'
-        console.warn(`[waveform] ffmpeg exited ${code} for ${filePath}: ${detail}`)
-        reject(new Error(`ffmpeg exited ${code}: ${detail}`))
-        return
-      }
-      const raw = Buffer.concat(chunks)
-      const samples = new Int16Array(raw.buffer, raw.byteOffset, raw.byteLength / 2)
-      const spp = Math.max(1, Math.floor(samples.length / numPeaks))
-      const peaks: number[] = []
-      for (let i = 0; i < numPeaks; i++) {
-        let max = 0
-        const start = i * spp
-        const end = Math.min(start + spp, samples.length)
-        for (let j = start; j < end; j++) {
-          const abs = Math.abs(samples[j]) / 32768
-          if (abs > max) max = abs
-        }
-        peaks.push(max)
-      }
-      resolve(peaks)
-    })
-  })
+async function extractPeaks(filePath: string, numPeaks: number): Promise<number[]> {
+  const { samples, code, stderr } = await decodeMonoAll(filePath, 8000)
+  if (code !== 0 && samples.length === 0) {
+    const detail = stderr.trim().split('\n').pop() || 'unknown error'
+    console.warn(`[waveform] ffmpeg exited ${code} for ${filePath}: ${detail}`)
+    throw new Error(`ffmpeg exited ${code}: ${detail}`)
+  }
+  const spp = Math.max(1, Math.floor(samples.length / numPeaks))
+  const peaks: number[] = []
+  for (let i = 0; i < numPeaks; i++) {
+    let max = 0
+    const start = i * spp
+    const end = Math.min(start + spp, samples.length)
+    for (let j = start; j < end; j++) {
+      const abs = Math.abs(samples[j]) / 32768
+      if (abs > max) max = abs
+    }
+    peaks.push(max)
+  }
+  return peaks
 }

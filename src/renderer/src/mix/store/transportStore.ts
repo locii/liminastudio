@@ -19,7 +19,12 @@ interface TransportStore {
 }
 
 const MIN_ZOOM = 0.1
-const MAX_ZOOM = 200
+export const MAX_ZOOM = 200
+
+/** The zoom the store will actually use for a requested value. */
+export function clampZoom(zoom: number): number {
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(zoom * 10) / 10))
+}
 
 export const useTransportStore = create<TransportStore>((set) => ({
   playing: false,
@@ -34,7 +39,7 @@ export const useTransportStore = create<TransportStore>((set) => ({
   setPlayhead: (playhead) => set({ playhead }),
   toggleLoop: () => set((s) => ({ looping: !s.looping })),
   setZoom: (zoom) =>
-    set({ zoom: Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(zoom * 10) / 10)) }),
+    set({ zoom: clampZoom(zoom) }),
   setScrollX: (scrollX) => set({ scrollX }),
   setViewportWidth: (viewportWidth) => set({ viewportWidth }),
   setMasterVolume: (masterVolume) => set({ masterVolume: Math.max(0, Math.min(1, masterVolume)) }),

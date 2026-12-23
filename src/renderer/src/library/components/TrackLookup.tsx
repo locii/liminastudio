@@ -1,33 +1,11 @@
 import { useState, useEffect, useRef } from 'react'
-import { BREATHWORK_PHASES, mfbTrackUrl } from '../types'
-import type { BreathworkPhase, MfbAudioFeatures } from '../types'
+import { mfbTrackUrl } from '../types'
+import type { MfbTrackDetail } from '../types'
 import { useLibraryStore } from '../store/libraryStore'
+import { matchPatch } from '../lib/mfbMatch'
 import type { MfbRankResult } from '../../../../preload/index.d'
 
-interface ApiArtist { id: number; name: string }
-interface ApiAlbum { id: number; title: string; image_url: string }
-interface ApiTag { id: number; name: string; slug: { en: string } }
 interface SearchResult { id: number; title: string; artist: string; album: string }
-
-interface TrackDetail {
-  id: number
-  title: string
-  description: string
-  preview_url: string | null
-  artists: ApiArtist[]
-  album: ApiAlbum
-  tags: Record<string, ApiTag[]>
-  audio_features?: MfbAudioFeatures
-  bandcamp_url?: string
-  beatport_url?: string
-  apple_music_url?: string
-}
-
-const VALID_PHASES = new Set(BREATHWORK_PHASES.map((p) => p.value))
-
-function toPhase(slug: string | undefined): BreathworkPhase | null {
-  return slug && VALID_PHASES.has(slug as BreathworkPhase) ? (slug as BreathworkPhase) : null
-}
 
 interface Props {
   fileId: string
@@ -44,7 +22,7 @@ export function TrackLookup({ fileId, fileName, artist, folderArtist, folderAlbu
   const [expanded, setExpanded] = useState(!alreadyMatched)
   const [status, setStatus] = useState<Status>(alreadyMatched ? 'idle' : 'loading')
   const [results, setResults] = useState<MfbRankResult[]>([])
-  const [detail, setDetail] = useState<TrackDetail | null>(null)
+  const [detail, setDetail] = useState<MfbTrackDetail | null>(null)
   const [errorMsg, setErrorMsg] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResults, setSearchResults] = useState<SearchResult[]>([])
@@ -88,7 +66,7 @@ export function TrackLookup({ fileId, fileName, artist, folderArtist, folderAlbu
     setDetail(null)
     setErrorMsg('')
     try {
-      const data = (await window.electronAPI.mfbGetTrack(id)) as TrackDetail
+      const data = await window.electronAPI.mfbGetTrack(id)
       setDetail(data)
       setStatus('done')
     } catch (e) {
@@ -99,26 +77,8 @@ export function TrackLookup({ fileId, fileName, artist, folderArtist, folderAlbu
 
   function apply(): void {
     if (!detail) return
-    const artistName = detail.artists.map((a) => a.name).join(', ')
-    const albumName = detail.album.title
-    const tags = Object.values(detail.tags).flat().map((t) => t.name)
-    const hourSlug = detail.tags['Hour']?.[0]?.slug?.en
-    const breathworkPhase = toPhase(hourSlug)
-    updateFile(fileId, {
-      artist: artistName,
-      album: albumName,
-      tags,
-      notes: detail.description ?? '',
-      trackTitle: detail.title,
-      mfbTrackId: detail.id,
-      mfbApplied: true,
-      appliedPathGuess: true,
-      audioFeatures: detail.audio_features ?? null,
-      bandcampUrl: detail.bandcamp_url ?? null,
-      beatportUrl: detail.beatport_url ?? null,
-      appleMusicUrl: detail.apple_music_url ?? null,
-      ...(breathworkPhase !== null ? { breathworkPhase } : {}),
-    })
+    const file = useLibraryStore.getState().files.find((f) => f.id === fileId)
+    if (file) updateFile(fileId, matchPatch(file, detail))
     setDetail(null)
     setStatus('idle')
   }
@@ -285,7 +245,7 @@ export function TrackLookup({ fileId, fileName, artist, folderArtist, folderAlbu
           <div className="flex flex-col gap-1">
             <DetailRow label="Title" value={detail.title} />
             <DetailRow label="Artist" value={detail.artists.map((a) => a.name).join(', ')} />
-            <DetailRow label="Album" value={detail.album.title} />
+            <DetailRow label="Album" value={detail.album?.title ?? ''} />
           </div>
 
           {Object.entries(detail.tags).map(([cat, tags]) => (

@@ -1,7 +1,9 @@
 import { create } from 'zustand'
-import type { BreathworkPhase, Catalogue, LibraryFile, MfbMatch, MfbPlaylist, MfbPlaylistDetail, MfbTag, WatchedFolder, SessionPresetDTO } from '../types'
+import type { Catalogue, LibraryFile, MfbMatch, MfbPlaylist, MfbPlaylistDetail, WatchedFolder, SessionPresetDTO } from '../types'
 import type { MixEngineState } from '../lib/mixEngine'
-import { reconcileTags } from '../lib/mfbTags'
+import { userTagsOnly } from '../lib/mfbTags'
+import { matchPatch } from '../lib/mfbMatch'
+import { CATALOGUE_VERSION, readCurve } from '../lib/fadeCurve'
 import { isInFolder } from '../lib/isInFolder'
 
 /** One matched track's status during a background MFB resync pass. */
@@ -10,17 +12,6 @@ export interface MfbRefreshItem {
   fileName: string
   title: string
   status: 'queued' | 'syncing' | 'synced' | 'failed'
-}
-
-function normalizeCurve(v: unknown): number {
-  if (typeof v === 'number') {
-    // Remap old 0-1 storage (0=cut, 0.5=linear, 1=slow) to Limina Mix -1..1 (0=linear, -1=slow, 1=fast)
-    if (v >= 0 && v <= 1) return Math.max(-1, Math.min(1, 1 - v * 2))
-    return Math.max(-1, Math.min(1, v))
-  }
-  if (v === 'exponential') return -0.8
-  if (v === 'cut') return 0
-  return 0  // 'linear' or missing
 }
 
 /** Earliest of two ISO date strings, ignoring empty/invalid ones. */
@@ -32,7 +23,7 @@ function earliestIso(a: string | undefined, b: string | undefined): string {
   return Date.parse(av) <= Date.parse(bv) ? av : bv
 }
 
-function normalizeImportedFile(f: Catalogue['files'][number]): LibraryFile {
+function normalizeImportedFile(f: Catalogue['files'][number], version: string | undefined): LibraryFile {
   return {
     ...f,
     artist: f.artist ?? '',
@@ -55,8 +46,8 @@ function normalizeImportedFile(f: Catalogue['files'][number]): LibraryFile {
     appleMusicUrl: f.appleMusicUrl ?? null,
     introEndMs: f.introEndMs ?? null,
     outroStartMs: f.outroStartMs ?? null,
-    fadeInCurve: normalizeCurve(f.fadeInCurve),
-    fadeOutCurve: normalizeCurve(f.fadeOutCurve),
+    fadeInCurve: readCurve(f.fadeInCurve, version),
+    fadeOutCurve: readCurve(f.fadeOutCurve, version),
     clipStartMs: f.clipStartMs ?? null,
     clipEndMs: f.clipEndMs ?? null,
     cuesAnalyzed: f.cuesAnalyzed ?? false,
@@ -176,7 +167,11 @@ interface LibraryState {
   toggleSelectedTag: (tag: string) => void
   clearSelectedTags: () => void
   setScanning: (scanning: boolean) => void
-  setPendingMatch: (fileId: string, match: MfbMatch) => void
+  /** True while files are being matched against Music for Breathwork. */
+  mfbIndexing: boolean
+  setMfbIndexing: (v: boolean) => void
+  /** Mark files as tried and queue the matches found, in one update. */
+  recordMatchResults: (triedIds: string[], matches: Record<string, MfbMatch>) => void
   applyPendingMatch: (fileId: string) => void
   clearPendingMatch: (fileId: string) => void
   applyAllPendingMatches: () => void
@@ -338,8 +333,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   loadCatalogue: (catalogue) => set({
     catalogueLoaded: true,
     watchedFolders: catalogue.watchedFolders,
-    files: catalogue.files.map(normalizeImportedFile),
-    removedFiles: (catalogue.removedFiles ?? []).map(normalizeImportedFile),
+    files: catalogue.files.map((f) => normalizeImportedFile(f, catalogue.version)),
+    removedFiles: (catalogue.removedFiles ?? []).map((f) => normalizeImportedFile(f, catalogue.version)),
     playlistSessions: catalogue.playlistSessions ?? {},
     mixFadeIns: catalogue.mixFadeIns ?? {},
     mixFadeMs: catalogue.mixFadeMs ?? 20000,
@@ -620,37 +615,23 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   setScanning: (scanning) => set({ scanning }),
 
-  setPendingMatch: (fileId, match) => set((s) => ({
-    pendingMatches: { ...s.pendingMatches, [fileId]: match },
-  })),
+  mfbIndexing: false,
+  setMfbIndexing: (v) => set({ mfbIndexing: v }),
+  recordMatchResults: (triedIds, matches) => set((s) => {
+    const tried = new Set(triedIds)
+    return {
+      files: s.files.map((f) => (tried.has(f.id) ? { ...f, mfbIndexed: true } : f)),
+      pendingMatches: { ...s.pendingMatches, ...matches },
+    }
+  }),
 
   applyPendingMatch: (fileId) => set((s) => {
     const match = s.pendingMatches[fileId]
     if (!match) return {}
     const { [fileId]: _, ...rest } = s.pendingMatches
-    const artist = (match.artists ?? []).map((a: { name: string }) => a.name).join(', ')
-    const allTags: MfbTag[] = ([] as MfbTag[]).concat(...Object.values(match.tags ?? {}))
-    const freshMfbTags = allTags.map((t) => t.name)
-    const hourTag = match.tags['Hour']?.[0]
     return {
       pendingMatches: rest,
-      files: s.files.map((f) =>
-        f.id === fileId
-          ? { ...f, artist, album: match.album.title, ...reconcileTags(f.tags, f.mfbTags, freshMfbTags), notes: match.description ?? '',
-              trackTitle: match.title,
-              mfbTrackId: match.id,
-              mfbApplied: true,
-              appliedPathGuess: true,
-              albumImageUrl: match.album.image_url ?? null,
-              // Real MFB features win; otherwise keep any local estimate rather than wiping it.
-              audioFeatures: match.audio_features ?? f.audioFeatures,
-              audioFeaturesEstimated: match.audio_features ? false : f.audioFeaturesEstimated,
-              bandcampUrl: match.bandcamp_url ?? null,
-              beatportUrl: match.beatport_url ?? null,
-              appleMusicUrl: match.apple_music_url ?? null,
-              ...(hourTag ? { breathworkPhase: hourTag.slug.en as BreathworkPhase } : {}) }
-          : f
-      ),
+      files: s.files.map((f) => (f.id === fileId ? { ...f, ...matchPatch(f, match) } : f)),
     }
   }),
 
@@ -663,29 +644,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   }),
 
   applyAllPendingMatches: () => set((s) => {
-    const entries = Object.entries(s.pendingMatches)
-    if (entries.length === 0) return {}
-    const updatedFiles = s.files.map((f) => {
-      const match = s.pendingMatches[f.id]
-      if (!match) return f
-      const artist = (match.artists ?? []).map((a: { name: string }) => a.name).join(', ')
-      const allTags: MfbTag[] = ([] as MfbTag[]).concat(...Object.values(match.tags ?? {}))
-      const freshMfbTags = allTags.map((t) => t.name)
-      const hourTag = (match.tags ?? {})['Hour']?.[0]
-      return {
-        ...f, artist, album: match.album?.title ?? '', ...reconcileTags(f.tags, f.mfbTags, freshMfbTags), notes: match.description ?? '',
-        trackTitle: match.title, mfbTrackId: match.id, mfbApplied: true, appliedPathGuess: true,
-        albumImageUrl: match.album.image_url ?? null,
-        // Real MFB features win; otherwise keep any local estimate rather than wiping it.
-        audioFeatures: match.audio_features ?? f.audioFeatures,
-        audioFeaturesEstimated: match.audio_features ? false : f.audioFeaturesEstimated,
-        bandcampUrl: match.bandcamp_url ?? null,
-        beatportUrl: match.beatport_url ?? null,
-        appleMusicUrl: match.apple_music_url ?? null,
-        ...(hourTag ? { breathworkPhase: hourTag.slug.en as BreathworkPhase } : {}),
-      }
-    })
-    return { files: updatedFiles, pendingMatches: {} }
+    if (Object.keys(s.pendingMatches).length === 0) return {}
+    return {
+      files: s.files.map((f) => {
+        const match = s.pendingMatches[f.id]
+        return match ? { ...f, ...matchPatch(f, match) } : f
+      }),
+      pendingMatches: {},
+    }
   }),
 
   unlinkMfb: (fileId) => set((s) => ({
@@ -699,7 +665,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
             mfbMatchRejected: false,
             trackTitle: '',
             breathworkPhase: null,
-            tags: [],
+            tags: userTagsOnly(f.tags, f.mfbTags),
             mfbTags: undefined,
             mfbSyncedAt: undefined,
             audioFeatures: null,
@@ -744,7 +710,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       mfbMatchRejected: false,
       trackTitle: '',
       breathworkPhase: null,
-      tags: [],
+      tags: userTagsOnly(f.tags, f.mfbTags),
       mfbTags: undefined,
       mfbSyncedAt: undefined,
       audioFeatures: null,
@@ -756,7 +722,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   })),
 
   toCatalogue: () => ({
-    version: '0.1.0',
+    version: CATALOGUE_VERSION,
     watchedFolders: get().watchedFolders,
     files: get().files.map((f) => ({ ...f, peaks: [] })),
     removedFiles: get().removedFiles.map((f) => ({ ...f, peaks: [] })),

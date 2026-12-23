@@ -7,15 +7,7 @@ import { openInMix } from '../../openInMix'
 import { requestOpen } from '../../openGuard'
 import { requestNavigate } from '../../navigate'
 import { buildTwoTrackMix, type MixItem, type SegmentSpan } from '../../buildLiminaMix'
-
-function formatDuration(seconds: number): string {
-  if (!seconds) return '—'
-  const h = Math.floor(seconds / 3600)
-  const m = Math.floor((seconds % 3600) / 60)
-  const s = Math.floor(seconds % 60)
-  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-  return `${m}:${String(s).padStart(2, '0')}`
-}
+import { formatDuration } from '../../ui/format'
 
 // Map an MFB playlist detail onto the shared two-track Mix builder: matched files
 // in playlist order (segments preserved as named markers), with the playlist's
@@ -238,9 +230,11 @@ export function PlaylistPanel(): JSX.Element {
 
   // Ensure a .limina file exists for this playlist (auto-save if needed).
   // Returns the file path on success, null if the user cancelled the save dialog.
-  async function ensureSaved(sessionJson: string): Promise<string | null> {
-    if (savedPath) return savedPath
-    const path = await window.electronAPI.studioSaveSession(sessionJson, detail!.title)
+  // An existing file is used as it is: it may have been edited in Mix since.
+  async function ensureSaved(): Promise<string | null> {
+    if (savedPath && (await window.electronAPI.checkFilesExist([savedPath])).length === 0) return savedPath
+    const session = await buildLiminaSession(detail!, allFiles)
+    const path = await window.electronAPI.studioSaveSession(JSON.stringify(session, null, 2), detail!.title)
     if (path) setPlaylistSession(detail!.id, path)
     return path
   }
@@ -249,11 +243,9 @@ export function PlaylistPanel(): JSX.Element {
     setEllipsisOpen(false)
     setEllipsisBusy(true)
     try {
-      const session = await buildLiminaSession(detail!, allFiles)
-      const json = JSON.stringify(session, null, 2)
-      const path = await ensureSaved(json)
+      const path = await ensureSaved()
       if (!path) return
-      await window.electronAPI.collectProject(json, path)
+      await window.electronAPI.collectProject(null, path)
     } finally {
       setEllipsisBusy(false)
     }
@@ -263,11 +255,9 @@ export function PlaylistPanel(): JSX.Element {
     setEllipsisOpen(false)
     setEllipsisBusy(true)
     try {
-      const session = await buildLiminaSession(detail!, allFiles)
-      const json = JSON.stringify(session, null, 2)
-      const path = await ensureSaved(json)
+      const path = await ensureSaved()
       if (!path) return
-      await window.electronAPI.exportProjectZip(json, path)
+      await window.electronAPI.exportProjectZip(null, path)
     } finally {
       setEllipsisBusy(false)
     }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { useLibraryStore } from '../store/libraryStore'
 import { audioStreamUrl, getAudioServerBase } from '../lib/audioStreamUrl'
+import { formatClock } from '../../ui/format'
 
 interface Props {
   fileId: string
@@ -31,12 +32,6 @@ const WAVEFORM_COLORS: [string, string][] = [
 export function pickColor(fileId: string): [string, string] {
   const hash = fileId.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0)
   return WAVEFORM_COLORS[hash % WAVEFORM_COLORS.length]
-}
-
-function formatTime(s: number): string {
-  const m = Math.floor(s / 60)
-  const sec = Math.floor(s % 60)
-  return `${m}:${String(sec).padStart(2, '0')}`
 }
 
 export function WaveformPreview({ fileId, filePath, duration, peaks, sampleRate, clipStartMs, clipEndMs, introEndMs, outroStartMs, onSetCuePoints }: Props): JSX.Element {
@@ -224,9 +219,9 @@ export function WaveformPreview({ fileId, filePath, duration, peaks, sampleRate,
           )}
         </button>
         <span className="font-mono text-[10px] tabular-nums text-gray-500">
-          {formatTime(currentTime)}
+          {formatClock(currentTime)}
           <span className="mx-1 text-gray-500">/</span>
-          {formatTime(duration)}
+          {formatClock(duration)}
         </span>
         {loadingPeaks && (
           <span className="ml-auto text-[10px] text-gray-500">Loading waveform…</span>

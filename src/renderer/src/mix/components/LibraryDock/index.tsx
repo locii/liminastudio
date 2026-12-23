@@ -1,10 +1,8 @@
 import { useEffect, useMemo, useState, useCallback } from 'react'
 import { useLibraryStore } from '../../../library/store/libraryStore'
 import type { LibraryFile } from '../../../library/types'
-import { useSessionStore } from '../../store/sessionStore'
-import { useTransportStore } from '../../store/transportStore'
-import { useToastStore } from '../../store/toastStore'
-import { applyAutoGain } from '../../utils/autoGain'
+import { addLibraryFileToMix } from '../../utils/addLibraryFileToMix'
+import { formatDuration } from '../../../ui/format'
 
 // Ensure the catalogue is loaded once per app run, even if the user opens Mix
 // before ever visiting Library (Library's App loads it on its own mount).
@@ -20,13 +18,6 @@ async function ensureCatalogue(): Promise<void> {
   } catch { /* leave empty; user can add folders in Library */ }
 }
 
-function fmtDuration(sec: number): string {
-  if (!sec || !Number.isFinite(sec)) return '—'
-  const m = Math.floor(sec / 60)
-  const s = Math.floor(sec % 60)
-  return `${m}:${String(s).padStart(2, '0')}`
-}
-
 function displayTitle(f: LibraryFile): string {
   return f.trackTitle || f.fileName.replace(/\.[^.]+$/, '')
 }
@@ -36,10 +27,6 @@ function displayTitle(f: LibraryFile): string {
  * tag-filterable list of catalogue tracks you can drag onto the timeline.
  * (Mix's TimelineTrack already ingests the native file drag + MFB enrichment.)
  */
-function peaksForClip(duration: number, zoom: number): number {
-  return Math.min(Math.ceil(duration * zoom), 50_000)
-}
-
 export function LibraryDock({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }): JSX.Element | null {
   const [query, setQuery] = useState('')
   // Local filter state — independent of Library's own browse filter.
@@ -48,57 +35,11 @@ export function LibraryDock({ open, onOpenChange }: { open: boolean; onOpenChang
   const [tagQuery, setTagQuery] = useState('')
   const [addedIds, setAddedIds] = useState<Set<string>>(new Set())
 
-  const addToABTracks = useSessionStore((s) => s.addToABTracks)
-  const setWaveform = useSessionStore((s) => s.setWaveform)
-  const updateClip = useSessionStore((s) => s.updateClip)
-  const updateClipSilent = useSessionStore((s) => s.updateClipSilent)
-  const toast = useToastStore((s) => s.add)
-
-  const handleAdd = useCallback(async (f: LibraryFile) => {
-    const zoom = useTransportStore.getState().zoom
-    const name = (f.trackTitle || f.fileName).replace(/\.[^.]+$/, '')
-
-    // Compute cue points upfront so fadeIn can inform the placement startTime
-    const hasCues = f.clipStartMs != null || f.clipEndMs != null || f.introEndMs != null || f.outroStartMs != null
-    const clipStartSec = (f.clipStartMs ?? 0) / 1000
-    const clipEndSec = f.clipEndMs != null ? f.clipEndMs / 1000 : f.duration
-    const fadeIn = hasCues && f.introEndMs != null ? Math.max(0, f.introEndMs / 1000 - clipStartSec) : 0
-
-    const { clip } = addToABTracks({ name, filePath: f.filePath, duration: f.duration, fadeIn })
-
-    if (hasCues) {
-      updateClipSilent(clip.id, {
-        trimStart: clipStartSec,
-        trimEnd: Math.max(0, f.duration - clipEndSec),
-        fadeIn,
-        fadeOut: f.outroStartMs != null ? Math.max(0, clipEndSec - f.outroStartMs / 1000) : 0,
-        fadeInCurve: f.fadeInCurve,
-        fadeOutCurve: f.fadeOutCurve,
-      })
-    }
-
+  const handleAdd = useCallback((f: LibraryFile) => {
+    void addLibraryFileToMix(f)
     setAddedIds((prev) => new Set(prev).add(f.id))
     setTimeout(() => setAddedIds((prev) => { const next = new Set(prev); next.delete(f.id); return next }), 1200)
-    window.electronAPI
-      .getWaveformPeaks(f.filePath, peaksForClip(f.duration, zoom))
-      .then((peaks) => setWaveform(f.filePath, { peaks, loading: false }))
-      .catch(() => setWaveform(f.filePath, { peaks: [], loading: false }))
-    applyAutoGain(clip.id, f.filePath)
-    window.electronAPI
-      .lookupLibraryFile(f.filePath)
-      .then((data) => {
-        if (data) updateClip(clip.id, {
-          mfbTrackId: data.mfbTrackId,
-          mfbTrackTitle: data.trackTitle || undefined,
-          mfbArtist: data.artist || undefined,
-          mfbAlbumImageUrl: data.albumImageUrl ?? undefined,
-          mfbTags: data.tags,
-          mfbBreathworkPhase: data.breathworkPhase,
-        })
-      })
-      .catch(() => {})
-    toast(`Added "${f.trackTitle || f.fileName}"`, 'success', 2000)
-  }, [addToABTracks, setWaveform, updateClip, updateClipSilent, toast])
+  }, [])
   // Cap the number of rendered rows (lazy-loaded on scroll). Rendering the whole
   // catalogue at once makes a huge sibling chain that overflows React Fast
   // Refresh's recursive fiber walk on hot-reload.
@@ -251,7 +192,7 @@ export function LibraryDock({ open, onOpenChange }: { open: boolean; onOpenChang
               </button>
               <div className="flex flex-col gap-0.5 min-w-0 flex-1">
                 <span className="text-[10px] text-gray-200 truncate">{displayTitle(f)}</span>
-                <span className="text-[10px] text-gray-500 truncate">{f.artist || '—'} · {fmtDuration(f.duration)}</span>
+                <span className="text-[10px] text-gray-500 truncate">{f.artist || '—'} · {formatDuration(f.duration)}</span>
               </div>
             </div>
             )

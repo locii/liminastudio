@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react'
 import { useLibraryStore } from '../store/libraryStore'
 import { useUIStore } from '../../uiStore'
-import { useDialog } from '../../useDialog'
 import { syncLibraryToMfb } from '../lib/syncLibrary'
 import { runFeatureScan } from '../lib/featureScan'
 import type { LibraryFile } from '../types'
+import { formatFileSize } from '../../ui/format'
+import { Dialog } from '../../ui/Dialog'
+import { CloseButton } from '../../ui/CloseButton'
 
 type DiskStatus = 'ok' | 'cloud' | 'empty' | 'missing'
 
@@ -20,12 +22,6 @@ function rankCopy(f: LibraryFile, disk: Map<string, DiskStatus> | null): number 
   return onDisk * 1e15 + (LOSSLESS.has(ext(f)) ? 1e14 : 0) + (f.fileSize || 0)
 }
 
-function fmtSize(bytes: number): string {
-  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`
-  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`
-  return `${Math.round(bytes / 1e3)} KB`
-}
-
 /**
  * One place to tidy the catalogue: apply waiting Music for Breathwork matches,
  * find unlinked tracks, resolve duplicates, fill in missing audio features, and
@@ -39,7 +35,6 @@ export function LibraryHealthDialog(): JSX.Element | null {
   const [checking, setChecking] = useState(false)
   const [disk, setDisk] = useState<Map<string, DiskStatus> | null>(null)
   const [showDupes, setShowDupes] = useState(false)
-  const { ref: dialogRef, dialogProps } = useDialog(open, close, !checking)
 
   const files = useLibraryStore((s) => s.files)
   const removedFiles = useLibraryStore((s) => s.removedFiles)
@@ -113,95 +108,93 @@ export function LibraryHealthDialog(): JSX.Element | null {
   }
 
   return (
-    <div className="fixed inset-0 z-[500] flex items-center justify-center bg-black/60" onMouseDown={() => { if (!checking) close() }}>
-      <div
-        ref={dialogRef}
-        {...dialogProps}
-        aria-labelledby="health-title"
-        onMouseDown={(e) => e.stopPropagation()}
-        className="flex flex-col w-[560px] max-h-[82vh] overflow-hidden rounded-xl border border-surface-border bg-surface-panel shadow-2xl"
-      >
-        <div className="flex items-start justify-between gap-4 px-5 pt-5 pb-4 shrink-0">
-          <div>
-            <h2 id="health-title" className="text-sm font-semibold text-gray-100">Library health</h2>
-            <p className="text-[12px] text-gray-400 mt-0.5">
-              {stats.total.toLocaleString()} tracks · {stats.matched.toLocaleString()} matched to Music for Breathwork
-            </p>
-          </div>
-          <button type="button" onClick={close} aria-label="Close" title="Close" className="text-gray-500 hover:text-gray-300">✕</button>
+    <Dialog
+      onClose={close}
+      canClose={!checking}
+      labelledBy="health-title"
+      className="w-[560px] max-h-[82vh] overflow-hidden rounded-xl"
+      backdropClassName="z-[500] items-center bg-black/60"
+    >
+      <div className="flex items-start justify-between gap-4 px-5 pt-5 pb-4 shrink-0">
+        <div>
+          <h2 id="health-title" className="text-sm font-semibold text-gray-100">Library health</h2>
+          <p className="text-[12px] text-gray-400 mt-0.5">
+            {stats.total.toLocaleString()} tracks · {stats.matched.toLocaleString()} matched to Music for Breathwork
+          </p>
         </div>
-
-        <div className="flex-1 min-h-0 overflow-y-auto border-t border-surface-border divide-y divide-surface-border">
-          <HealthRow
-            title="Matches waiting"
-            count={pendingCount}
-            good={pendingCount === 0}
-            desc={pendingCount ? 'Tracks matched to the Music for Breathwork catalogue, ready to apply (adds phase tags and audio features).' : 'No matches waiting.'}
-            action={pendingCount > 0 ? { label: `Apply ${pendingCount}`, onClick: () => { useLibraryStore.getState().applyAllPendingMatches(); void syncLibraryToMfb() } } : undefined}
-          />
-          <HealthRow
-            title="Unlinked"
-            count={stats.unlinked}
-            good={stats.unlinked === 0}
-            desc={userAccount ? 'Not matched to the Music for Breathwork catalogue yet. Matching runs in the background; review them in the Library.' : 'Sign in to match tracks to the Music for Breathwork catalogue.'}
-            action={stats.unlinked > 0 ? { label: 'Show unlinked', onClick: showUnlinked } : undefined}
-          />
-          <HealthRow
-            title="Duplicates"
-            count={stats.dupeExtras}
-            good={stats.dupeExtras === 0}
-            desc={stats.dupeExtras ? `${stats.dupeGroups.length} tracks exist in more than one copy. Keep the best copy of each (on this Mac, lossless, then largest).` : 'No duplicate tracks.'}
-            action={stats.dupeExtras > 0 ? { label: 'Tidy all', onClick: () => void tidyGroups(stats.dupeGroups) } : undefined}
-            secondary={stats.dupeExtras > 0 ? { label: showDupes ? 'Hide' : 'Review', onClick: () => setShowDupes((v) => !v) } : undefined}
-          >
-            {showDupes && (
-              <ul className="mt-2 border rounded-md border-surface-border divide-y divide-surface-border max-h-64 overflow-y-auto">
-                {stats.dupeGroups.map((g) => {
-                  const sorted = [...g].sort((a, b) => rankCopy(b, disk) - rankCopy(a, disk))
-                  return (
-                    <li key={g[0].mfbTrackId} className="px-3 py-2">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="text-[12px] text-gray-200 truncate">{g[0].trackTitle || g[0].fileName}</span>
-                        <button type="button" onClick={() => void tidyGroups([g])} className="shrink-0 text-[11px] text-accent hover:text-accent-hover">Keep best</button>
-                      </div>
-                      {sorted.map((f, i) => (
-                        <p key={f.id} className={`text-[11px] truncate ${i === 0 ? 'text-emerald-300/80' : 'text-gray-500'}`} title={f.filePath}>
-                          {i === 0 ? 'keep · ' : ''}{ext(f).toUpperCase()} · {fmtSize(f.fileSize || 0)} · {f.filePath}
-                        </p>
-                      ))}
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </HealthRow>
-          <HealthRow
-            title="Missing audio features"
-            count={stats.noFeatures}
-            good={stats.noFeatures === 0}
-            desc="Affective and activating intensity, tension and spaciousness power Feel EQ and the Mix energy arc. Estimating uploads a 30-second excerpt of each track to ReccoBeats for analysis."
-            action={stats.noFeatures > 0 ? { label: 'Estimate', onClick: () => { void runFeatureScan(); close() } } : undefined}
-          />
-          <HealthRow
-            title="On this Mac"
-            count={diskCounts ? diskCounts.cloud + diskCounts.empty + diskCounts.missing : null}
-            good={diskCounts ? diskCounts.cloud + diskCounts.empty + diskCounts.missing === 0 : undefined}
-            desc={diskCounts
-              ? `${diskCounts.ok.toLocaleString()} on disk · ${diskCounts.cloud.toLocaleString()} online-only · ${diskCounts.empty.toLocaleString()} empty (0 bytes) · ${diskCounts.missing.toLocaleString()} missing. Online-only files play as silence offline — use Pre-session Check before a session to download what you need.`
-              : 'Check which library files are actually stored on this Mac rather than online-only in a cloud folder.'}
-            action={!diskCounts
-              ? { label: checking ? 'Checking…' : 'Check files', onClick: () => void runDiskCheck(), disabled: checking }
-              : diskCounts.missing > 0 ? { label: `Remove ${diskCounts.missing} missing`, onClick: () => void removeMissing() } : undefined}
-          />
-          <HealthRow
-            title="Removed"
-            count={removedFiles.length}
-            good
-            desc="Tracks you've removed stay hidden — rescans won't bring them back. Restore any from the Library's “removed” filter."
-          />
-        </div>
+        <CloseButton onClick={close} size="w-3 h-3" />
       </div>
-    </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto border-t border-surface-border divide-y divide-surface-border">
+        <HealthRow
+          title="Matches waiting"
+          count={pendingCount}
+          good={pendingCount === 0}
+          desc={pendingCount ? 'Tracks matched to the Music for Breathwork catalogue, ready to apply (adds phase tags and audio features).' : 'No matches waiting.'}
+          action={pendingCount > 0 ? { label: `Apply ${pendingCount}`, onClick: () => { useLibraryStore.getState().applyAllPendingMatches(); void syncLibraryToMfb() } } : undefined}
+        />
+        <HealthRow
+          title="Unlinked"
+          count={stats.unlinked}
+          good={stats.unlinked === 0}
+          desc={userAccount ? 'Not matched to the Music for Breathwork catalogue yet. Matching runs in the background; review them in the Library.' : 'Sign in to match tracks to the Music for Breathwork catalogue.'}
+          action={stats.unlinked > 0 ? { label: 'Show unlinked', onClick: showUnlinked } : undefined}
+        />
+        <HealthRow
+          title="Duplicates"
+          count={stats.dupeExtras}
+          good={stats.dupeExtras === 0}
+          desc={stats.dupeExtras ? `${stats.dupeGroups.length} tracks exist in more than one copy. Keep the best copy of each (on this Mac, lossless, then largest).` : 'No duplicate tracks.'}
+          action={stats.dupeExtras > 0 ? { label: 'Tidy all', onClick: () => void tidyGroups(stats.dupeGroups) } : undefined}
+          secondary={stats.dupeExtras > 0 ? { label: showDupes ? 'Hide' : 'Review', onClick: () => setShowDupes((v) => !v) } : undefined}
+        >
+          {showDupes && (
+            <ul className="mt-2 border rounded-md border-surface-border divide-y divide-surface-border max-h-64 overflow-y-auto">
+              {stats.dupeGroups.map((g) => {
+                const sorted = [...g].sort((a, b) => rankCopy(b, disk) - rankCopy(a, disk))
+                return (
+                  <li key={g[0].mfbTrackId} className="px-3 py-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-[12px] text-gray-200 truncate">{g[0].trackTitle || g[0].fileName}</span>
+                      <button type="button" onClick={() => void tidyGroups([g])} className="shrink-0 text-[11px] text-accent hover:text-accent-hover">Keep best</button>
+                    </div>
+                    {sorted.map((f, i) => (
+                      <p key={f.id} className={`text-[11px] truncate ${i === 0 ? 'text-emerald-300/80' : 'text-gray-500'}`} title={f.filePath}>
+                        {i === 0 ? 'keep · ' : ''}{ext(f).toUpperCase()} · {formatFileSize(f.fileSize || 0)} · {f.filePath}
+                      </p>
+                    ))}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </HealthRow>
+        <HealthRow
+          title="Missing audio features"
+          count={stats.noFeatures}
+          good={stats.noFeatures === 0}
+          desc="Affective and activating intensity, tension and spaciousness power Feel EQ and the Mix energy arc. Estimating uploads a 30-second excerpt of each track to ReccoBeats for analysis."
+          action={stats.noFeatures > 0 ? { label: 'Estimate', onClick: () => { void runFeatureScan(); close() } } : undefined}
+        />
+        <HealthRow
+          title="On this Mac"
+          count={diskCounts ? diskCounts.cloud + diskCounts.empty + diskCounts.missing : null}
+          good={diskCounts ? diskCounts.cloud + diskCounts.empty + diskCounts.missing === 0 : undefined}
+          desc={diskCounts
+            ? `${diskCounts.ok.toLocaleString()} on disk · ${diskCounts.cloud.toLocaleString()} online-only · ${diskCounts.empty.toLocaleString()} empty (0 bytes) · ${diskCounts.missing.toLocaleString()} missing. Online-only files play as silence offline — use Pre-session Check before a session to download what you need.`
+            : 'Check which library files are actually stored on this Mac rather than online-only in a cloud folder.'}
+          action={!diskCounts
+            ? { label: checking ? 'Checking…' : 'Check files', onClick: () => void runDiskCheck(), disabled: checking }
+            : diskCounts.missing > 0 ? { label: `Remove ${diskCounts.missing} missing`, onClick: () => void removeMissing() } : undefined}
+        />
+        <HealthRow
+          title="Removed"
+          count={removedFiles.length}
+          good
+          desc="Tracks you've removed stay hidden — rescans won't bring them back. Restore any from the Library's “removed” filter."
+        />
+      </div>
+    </Dialog>
   )
 }
 

@@ -1,7 +1,9 @@
 import { create } from 'zustand'
 import { nanoid } from '../utils/nanoid'
 import type { Track, Clip, WaveformData, Segment } from '../types'
+import type { ClipMetadata } from '../lib/clipMetadata'
 import { pickTrackColor } from '../types'
+import type { SessionData } from '../lib/sessionFile'
 
 // ── Crossfade computation ────────────────────────────────────────────────────
 
@@ -115,7 +117,19 @@ interface SessionState {
   selectTrack: (trackId: string | null) => void
   setTrackHeight: (trackId: string, height: number) => void
   setLaneHeight: (trackId: string, height: number) => void
-  loadSnapshot: (snapshot: { tracks: Track[]; clips: Clip[]; segments?: Segment[]; segmentLaneHeight?: number; segmentLaneCollapsed?: boolean; sessionLabel?: string; trackHeights?: Record<string, number>; laneHeights?: Record<string, number> }) => void
+  /** Replace the mix. `filePath` is the file it came from; leave it out for a
+   *  newly built mix, so saving can't overwrite the previously open one. */
+  loadSnapshot: (snapshot: SessionData, from?: { filePath?: string | null; dirty?: boolean }) => void
+  /** Point clips at new copies of the same audio (by clip id), keeping undo
+   *  history and the waveforms already loaded. */
+  relinkClips: (pathById: Map<string, string>) => void
+  /** Fill in catalogue metadata found while loading. Not an edit: it adds no
+   *  undo step and doesn't mark the mix unsaved. */
+  annotateClip: (clipId: string, meta: ClipMetadata) => void
+  /** Fill in a newly added clip (loudness, track details) once they're known.
+   *  Part of adding it, so it goes into the undo history's copies of the clip
+   *  instead of becoming a step of its own. */
+  completeClip: (clipId: string, patch: ClipMetadata & { volume?: number }) => void
   newSession: () => void
   setCurrentFile: (filePath: string | null) => void
   setSessionLabel: (label: string) => void
@@ -379,7 +393,9 @@ export const useSessionStore = create<SessionState>((set, get) => {
     },
 
     // Commit a pre-captured snapshot as a single undo step (call once on drag end).
+    // A plain click ends here too, with nothing changed: that isn't an edit.
     pushHistorySnapshot: (snap) => {
+      if (snap.tracks === get().tracks && snap.clips === get().clips) return
       set((s) => ({
         past: [...s.past.slice(-(MAX_HISTORY - 1)), snap],
         future: [],
@@ -531,9 +547,32 @@ export const useSessionStore = create<SessionState>((set, get) => {
     setSegmentLaneHeight: (h) => set({ segmentLaneHeight: Math.max(20, Math.min(120, h)), isDirty: true }),
     setSegmentLaneCollapsed: (v) => set({ segmentLaneCollapsed: v }),
 
-    loadSnapshot: ({ tracks, clips, segments, segmentLaneHeight, segmentLaneCollapsed, sessionLabel, trackHeights, laneHeights }) => {
-      set({ tracks, clips, segments: segments ?? [], segmentLaneHeight: segmentLaneHeight ?? 36, segmentLaneCollapsed: segmentLaneCollapsed ?? false, sessionLabel: sessionLabel ?? '', trackHeights: trackHeights ?? {}, laneHeights: laneHeights ?? {}, past: [], future: [], isDirty: false, selectedClipId: null, selectedClipIds: [] })
+    loadSnapshot: ({ tracks, clips, segments, segmentLaneHeight, segmentLaneCollapsed, sessionLabel, trackHeights, laneHeights }, { filePath = null, dirty = false } = {}) => {
+      set({ tracks, clips, segments: segments ?? [], segmentLaneHeight: segmentLaneHeight ?? 36, segmentLaneCollapsed: segmentLaneCollapsed ?? false, sessionLabel: sessionLabel ?? '', trackHeights: trackHeights ?? {}, laneHeights: laneHeights ?? {}, past: [], future: [], currentFilePath: filePath, isDirty: dirty, selectedClipId: null, selectedClipIds: [] })
     },
+
+    annotateClip: (clipId, meta) => set((s) => ({
+      clips: s.clips.map((c) => (c.id === clipId ? { ...c, ...meta } : c)),
+    })),
+
+    completeClip: (clipId, patch) => set((s) => {
+      const fill = (clips: Clip[]): Clip[] =>
+        clips.some((c) => c.id === clipId) ? clips.map((c) => (c.id === clipId ? { ...c, ...patch } : c)) : clips
+      const fillAll = (steps: Snapshot[]): Snapshot[] => steps.map((step) => ({ ...step, clips: fill(step.clips) }))
+      const clips = fill(s.clips)
+      return { clips, past: fillAll(s.past), future: fillAll(s.future), isDirty: s.isDirty || clips !== s.clips }
+    }),
+
+    relinkClips: (pathById) => set((s) => {
+      const waveforms = { ...s.waveforms }
+      const clips = s.clips.map((c) => {
+        const filePath = pathById.get(c.id)
+        if (!filePath || filePath === c.filePath) return c
+        if (waveforms[c.filePath]) waveforms[filePath] = waveforms[c.filePath]
+        return { ...c, filePath }
+      })
+      return { clips, waveforms }
+    }),
 
     newSession: () => {
       const t1: Track = { id: nanoid(), name: 'Track 1', color: pickTrackColor(0), volume: 1, muted: false, solo: false, order: 0 }

@@ -5,11 +5,7 @@ import { peekMixEngine } from './library/lib/mixEngineSingleton'
 import { BREATHWORK_PHASES, PHASE_COLORS } from './library/types'
 import { SharedNowPlayingOverlay } from './SharedNowPlayingOverlay'
 import { useUIStore } from './uiStore'
-
-function fmt(s: number): string {
-  if (!isFinite(s) || s < 0) s = 0
-  return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
-}
+import { formatClock } from './ui/format'
 
 /**
  * Session-mode transport bar shown at the bottom of Library and Playlists
@@ -174,9 +170,9 @@ export function SessionTransportBar(): JSX.Element | null {
 
         {/* Time */}
         <span className="font-mono text-[10px] tabular-nums text-gray-500 shrink-0 text-right w-20">
-          {fmt(state.currentTime)}
+          {formatClock(state.currentTime)}
           <span className="mx-0.5 text-gray-600">/</span>
-          {fmt(state.duration || file.duration)}
+          {formatClock(state.duration || file.duration)}
         </span>
       </div>
 

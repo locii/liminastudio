@@ -1,5 +1,6 @@
-import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
+import { Dialog } from '../../../ui/Dialog'
+import { CloseButton } from '../../../ui/CloseButton'
 
 interface Props {
   open: boolean
@@ -38,49 +39,36 @@ const SHORTCUTS = [
 ]
 
 export function KeyboardShortcuts({ open, onClose }: Props): JSX.Element | null {
-  useEffect(() => {
-    if (!open) return
-    const handler = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [open, onClose])
-
   if (!open) return null
 
   return createPortal(
-    <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center"
-      style={{ background: 'rgba(0,0,0,0.7)' }}
-      onMouseDown={onClose}
+    <Dialog
+      onClose={onClose}
+      label="Keyboard shortcuts"
+      className="w-80 max-h-[80vh] overflow-y-auto rounded-lg"
+      backdropClassName="z-[9999] items-center bg-black/70"
     >
-      <div
-        className="bg-surface-panel border border-surface-border rounded-lg shadow-2xl w-80 max-h-[80vh] overflow-y-auto"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-surface-border">
-          <span className="text-sm font-semibold text-gray-200">Keyboard Shortcuts</span>
-          <button onClick={onClose} aria-label="Close" title="Close" className="text-gray-500 hover:text-gray-200 transition-colors text-lg leading-none">×</button>
-        </div>
-        <div className="px-4 py-3 space-y-0.5">
-          {SHORTCUTS.map((item, i) =>
-            'group' in item ? (
-              <div key={i} className="pt-3 pb-1 first:pt-0">
-                <span className="text-[9px] font-bold tracking-widest text-gray-500 uppercase">{item.group}</span>
-              </div>
-            ) : (
-              <div key={i} className="flex items-center justify-between py-1">
-                <span className="text-[11px] text-gray-400">{item.desc}</span>
-                <kbd className="text-[10px] font-mono bg-surface-hover text-gray-300 px-1.5 py-0.5 rounded border border-surface-border ml-3 shrink-0 whitespace-nowrap">
-                  {item.key}
-                </kbd>
-              </div>
-            )
-          )}
-        </div>
+      <div className="flex items-center justify-between px-4 py-3 border-b border-surface-border">
+        <span className="text-sm font-semibold text-gray-200">Keyboard Shortcuts</span>
+        <CloseButton onClick={onClose} size="w-3 h-3" />
       </div>
-    </div>,
+      <div className="px-4 py-3 space-y-0.5">
+        {SHORTCUTS.map((item, i) =>
+          'group' in item ? (
+            <div key={i} className="pt-3 pb-1 first:pt-0">
+              <span className="text-[9px] font-bold tracking-widest text-gray-500 uppercase">{item.group}</span>
+            </div>
+          ) : (
+            <div key={i} className="flex items-center justify-between py-1">
+              <span className="text-[11px] text-gray-400">{item.desc}</span>
+              <kbd className="text-[10px] font-mono bg-surface-hover text-gray-300 px-1.5 py-0.5 rounded border border-surface-border ml-3 shrink-0 whitespace-nowrap">
+                {item.key}
+              </kbd>
+            </div>
+          )
+        )}
+      </div>
+    </Dialog>,
     document.body
   )
 }

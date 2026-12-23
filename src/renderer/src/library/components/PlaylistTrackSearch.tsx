@@ -2,16 +2,7 @@ import { useEffect, useState } from 'react'
 import { useLibraryStore } from '../store/libraryStore'
 import type { PlaylistTrackSearchResult } from '../types'
 import { appleMusicDeepLink } from '../types'
-
-function formatDuration(ms: number): string {
-  if (!ms) return '—'
-  const s = Math.floor(ms / 1000)
-  const h = Math.floor(s / 3600)
-  const m = Math.floor((s % 3600) / 60)
-  const sec = s % 60
-  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
-  return `${m}:${String(sec).padStart(2, '0')}`
-}
+import { formatDuration } from '../../ui/format'
 
 export function PlaylistTrackSearch(): JSX.Element {
   const query = useLibraryStore((s) => s.playlistTrackQuery)
@@ -111,7 +102,7 @@ export function PlaylistTrackSearch(): JSX.Element {
 
                 {/* Duration */}
                 <span className="w-10 shrink-0 text-right text-[10px] text-gray-500 tabular-nums">
-                  {track.duration ? formatDuration(track.duration) : '—'}
+                  {formatDuration(track.duration ? track.duration / 1000 : 0)}
                 </span>
               </div>
 

@@ -46,27 +46,18 @@ as of the review and may drift.
 - [ ] **Keyboard-accessible rows.** Clickable rows in `FileList.tsx` and `PlaylistsSurface.tsx` are `<div onClick>` elements with no role or tabIndex. Make them reachable and operable from the keyboard.
 - [ ] **Small text sizes.** About 390 uses of `text-[9px]` and `text-[10px]`. Contrast was raised one step in this pass, but consider an 11px minimum for anything people need to read.
 - [ ] **Hard-coded colours.** About 200 hex literals in TSX bypass the `surface-*` and `accent` tokens.
-- [ ] **Remaining dialogs.** Move `KeyboardShortcuts`, `ReindexDialog`, `SpotifyImportModal` and `WhatsNewModal` onto `useDialog`; they already handle Escape but don't trap focus.
 - [ ] **Undo for Remove Folder.** It now asks for confirmation; a restorable soft-delete, like single-track removal, would be friendlier.
 - [ ] **Guided tour on Collections.** During testing, the Collections tour reappeared at step 1 on every visit. Check that completion or skip is being saved.
 
 ## Code health
 
-- [ ] **Tests.** There's no test runner. Add Vitest and start with pure logic: crossfade computation, `mixEngine`, the `.sesx`/Audacity importers, `libraryStore` filters, `parseChangelog` and `isInFolder`.
 - [ ] **Linting.** There's no ESLint config, although the code has six `eslint-disable` comments. Add `@electron-toolkit/eslint-config-ts` and the react-hooks plugin.
-- [ ] **Large components.** Move logic into hooks and stores, as CLAUDE.md asks:
-  - `MixPanel.tsx` (1,700 lines, 40 `useState`)
-  - `FileList.tsx` (1,380)
-  - `PropertiesPanel.tsx` (1,135)
-  - `PlaylistsSurface.tsx` (1,130)
-  - `mix/App.tsx` (1,020, with about 60 `window.electronAPI` calls)
+- [ ] **Large components.** Session Mode, the file list, the track panel, Playlists/Sessions and both app shells are split up. Still over 600 lines: `FolderPanel.tsx`, `MixCueEditorModal.tsx`, `Timeline/index.tsx`, `PlaylistPanel.tsx`, `ClipBlock`.
+- [ ] **More tests.** Vitest runs in CI. Not covered yet: `mixEngine`, the `.sesx`/Audacity importers, `parseChangelog`, and anything that needs a DOM.
 - [ ] **Keyboard handling.** There are about 20 separate `window` keydown listeners. Replace them with one input-aware `useKeyboardShortcuts` hook per workspace; `isEditableFocused()` already exists to build on.
-- [ ] **Duplicated logic.**
-  - Two `GuidedTour` components could become one that takes its steps as a prop.
-  - Rename the two `PropertiesPanel`s by what they do (track vs clip).
-- [ ] **Rewrite CLAUDE.md.** It still describes "BreathworkMix", the Phase 1–3 plan, and files that no longer exist. Document the real `library/` + `mix/` + umbrella layout, the IPC surface and the `src/shared` types. `TODO.md` is also stale.
+- [ ] **Two `PropertiesPanel`s.** Rename them by what they do (track vs clip).
+- [ ] **Stale `TODO.md`.** Move anything still wanted here and delete it.
 - [ ] **Dependency upgrades.**
-  - electron-builder 24 → 26
   - electron-vite 2 → 5 (with Vite 5 → 8)
   - zustand 4 → 5
   - React 18 → 19

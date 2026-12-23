@@ -25,7 +25,7 @@ export interface Clip {
   trimEnd: number
   fadeIn: number
   fadeOut: number
-  fadeInCurve: number   // -1 (concave) → 0 (linear) → 1 (convex), default 0.5
+  fadeInCurve: number   // -1 (slow) → 0 (default) → 1 (fast)
   fadeOutCurve: number
   crossfadeIn: number   // auto-computed from overlap, not user-editable
   crossfadeOut: number

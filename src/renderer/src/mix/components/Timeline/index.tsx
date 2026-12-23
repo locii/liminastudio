@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type React from 'react'
 import { useSessionStore } from '../../store/sessionStore'
-import { useTransportStore } from '../../store/transportStore'
+import { clampZoom, useTransportStore } from '../../store/transportStore'
 import { audioEngine } from '../../audio/audioEngine'
 import { TrackHeader } from './TrackHeader'
 import { TimelineTrack } from './TimelineTrack'
@@ -150,7 +150,7 @@ export function Timeline({ fitToWindowRef, scrollToPlayheadRef, focusPlayheadRef
       const currentZoom = zoomRef.current
       // exp() gives smooth, proportional feel regardless of event rate
       const factor = Math.exp(-e.deltaY * 0.008)
-      const newZoom = Math.min(2000, Math.max(0.5, currentZoom * factor))
+      const newZoom = clampZoom(currentZoom * factor)
       // Keep the time under the cursor fixed while zooming
       const rect = scrollEl.getBoundingClientRect()
       const mouseX = e.clientX - rect.left
@@ -260,7 +260,7 @@ export function Timeline({ fitToWindowRef, scrollToPlayheadRef, focusPlayheadRef
       if (!el) return
       const currentZoom = zoomRef.current
       const centerTime = (el.scrollLeft + el.clientWidth / 2) / currentZoom
-      const newZoom = Math.min(2000, Math.max(0.5, currentZoom * factor))
+      const newZoom = clampZoom(currentZoom * factor)
       setZoom(newZoom)
       requestAnimationFrame(() => {
         el.scrollLeft = Math.max(0, centerTime * newZoom - el.clientWidth / 2)

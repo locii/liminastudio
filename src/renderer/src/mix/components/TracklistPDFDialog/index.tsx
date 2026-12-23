@@ -3,7 +3,8 @@ import { useSessionStore } from '../../store/sessionStore'
 import { useToastStore } from '../../store/toastStore'
 import type { Segment } from '../../types'
 import { escapeHtml } from '../../../../../shared/types'
-import { useDialog } from '../../../useDialog'
+import { Dialog } from '../../../ui/Dialog'
+import { CloseButton } from '../../../ui/CloseButton'
 
 interface Props {
   open: boolean
@@ -48,7 +49,6 @@ export function TracklistPDFDialog({ open, onClose }: Props): JSX.Element | null
   const segments = useSessionStore((s) => s.segments)
   const currentFilePath = useSessionStore((s) => s.currentFilePath)
   const toast = useToastStore((s) => s.add)
-  const { ref: dialogRef, dialogProps } = useDialog(open, onClose, !busy)
 
   if (!open) return null
 
@@ -188,97 +188,98 @@ export function TracklistPDFDialog({ open, onClose }: Props): JSX.Element | null
   }
 
   return (
-    <div
-      className="fixed inset-0 bg-black/70 flex items-center justify-center z-50"
-      onClick={(e) => { if (e.target === e.currentTarget && !busy) onClose() }}
+    <Dialog
+      onClose={onClose}
+      canClose={!busy}
+      labelledBy="pdf-dialog-title"
+      className="gap-4 p-6 w-[420px] rounded-xl"
+      backdropClassName="z-50 items-center bg-black/70"
     >
-      <div ref={dialogRef} {...dialogProps} aria-labelledby="pdf-dialog-title" className="bg-surface-panel border border-surface-border rounded-xl p-6 w-[420px] shadow-2xl flex flex-col gap-4">
-        <div className="flex items-center justify-between">
-          <h2 id="pdf-dialog-title" className="text-base font-semibold text-gray-200">Export Track Listing</h2>
-          <button onClick={onClose} disabled={busy} aria-label="Close" title="Close" className="text-gray-500 hover:text-gray-300 disabled:opacity-30">✕</button>
-        </div>
-
-        <p className="text-xs text-gray-500">{totalCues} tracks · {projectName}</p>
-
-        <div className="flex flex-col gap-3">
-          <Field label="Artist">
-            <input
-              type="text"
-              placeholder="e.g. Stan Grof"
-              value={artist}
-              onChange={(e) => setArtist(e.target.value)}
-              className="flex-1 bg-surface-hover border border-surface-border rounded px-2 py-1.5 text-xs text-gray-200 placeholder-gray-600 outline-none focus:border-accent/60"
-            />
-          </Field>
-          <Field label="Album / Set">
-            <input
-              type="text"
-              placeholder="e.g. Spring Intensive 2025"
-              value={album}
-              onChange={(e) => setAlbum(e.target.value)}
-              className="flex-1 bg-surface-hover border border-surface-border rounded px-2 py-1.5 text-xs text-gray-200 placeholder-gray-600 outline-none focus:border-accent/60"
-            />
-          </Field>
-          <Field label="Notes">
-            <textarea
-              placeholder="Optional notes for the PDF…"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              rows={3}
-              className="flex-1 bg-surface-hover border border-surface-border rounded px-2 py-1.5 text-xs text-gray-200 placeholder-gray-600 outline-none focus:border-accent/60 resize-none"
-            />
-          </Field>
-        </div>
-
-        {/* Preview */}
-        <div className="bg-surface-base rounded border border-surface-border max-h-52 overflow-y-auto">
-          <table className="w-full text-[10px]">
-            <thead>
-              <tr className="border-b border-surface-border">
-                <th className="text-left px-2 py-1.5 text-gray-500 font-medium w-6">#</th>
-                <th className="text-left px-2 py-1.5 text-gray-500 font-medium">Title</th>
-                <th className="text-left px-2 py-1.5 text-gray-500 font-medium w-14">Start</th>
-                <th className="text-left px-2 py-1.5 text-gray-500 font-medium w-14">Dur</th>
-              </tr>
-            </thead>
-            <tbody>
-              {groups.map(({ segment, cues }) => (
-                <>
-                  <tr key={segment?.id ?? 'unassigned'} className="border-b border-surface-border bg-surface-panel/50">
-                    <td colSpan={4} className="px-2 py-1">
-                      <span className="text-[9px] uppercase tracking-widest font-semibold text-gray-400">
-                        {segment ? segment.name : 'Unassigned'}
-                      </span>
-                      {segment && (
-                        <span className="ml-2 font-mono text-[9px] text-gray-500">
-                          {formatTime(segment.startTime)}–{formatTime(segment.endTime)}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                  {cues.map((c) => (
-                    <tr key={c.num} className="border-b border-surface-border/50 last:border-0">
-                      <td className="px-2 py-1 text-gray-500">{c.num}</td>
-                      <td className="px-2 py-1 text-gray-300 truncate max-w-0 w-full">{c.name}</td>
-                      <td className="px-2 py-1 font-mono text-gray-500">{formatTime(c.startTime)}</td>
-                      <td className="px-2 py-1 font-mono text-gray-500">{formatDuration(c.duration)}</td>
-                    </tr>
-                  ))}
-                </>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        <button
-          onClick={handleExport}
-          disabled={busy}
-          className="w-full py-2 bg-accent hover:bg-accent-hover disabled:opacity-40 text-white text-sm font-medium rounded-lg transition-colors"
-        >
-          {busy ? 'Generating PDF…' : 'Save PDF…'}
-        </button>
+      <div className="flex items-center justify-between">
+        <h2 id="pdf-dialog-title" className="text-base font-semibold text-gray-200">Export Track Listing</h2>
+        <CloseButton onClick={onClose} disabled={busy} size="w-3 h-3" />
       </div>
-    </div>
+
+      <p className="text-xs text-gray-500">{totalCues} tracks · {projectName}</p>
+
+      <div className="flex flex-col gap-3">
+        <Field label="Artist">
+          <input
+            type="text"
+            placeholder="e.g. Stan Grof"
+            value={artist}
+            onChange={(e) => setArtist(e.target.value)}
+            className="flex-1 bg-surface-hover border border-surface-border rounded px-2 py-1.5 text-xs text-gray-200 placeholder-gray-600 outline-none focus:border-accent/60"
+          />
+        </Field>
+        <Field label="Album / Set">
+          <input
+            type="text"
+            placeholder="e.g. Spring Intensive 2025"
+            value={album}
+            onChange={(e) => setAlbum(e.target.value)}
+            className="flex-1 bg-surface-hover border border-surface-border rounded px-2 py-1.5 text-xs text-gray-200 placeholder-gray-600 outline-none focus:border-accent/60"
+          />
+        </Field>
+        <Field label="Notes">
+          <textarea
+            placeholder="Optional notes for the PDF…"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            rows={3}
+            className="flex-1 bg-surface-hover border border-surface-border rounded px-2 py-1.5 text-xs text-gray-200 placeholder-gray-600 outline-none focus:border-accent/60 resize-none"
+          />
+        </Field>
+      </div>
+
+      {/* Preview */}
+      <div className="bg-surface-base rounded border border-surface-border max-h-52 overflow-y-auto">
+        <table className="w-full text-[10px]">
+          <thead>
+            <tr className="border-b border-surface-border">
+              <th className="text-left px-2 py-1.5 text-gray-500 font-medium w-6">#</th>
+              <th className="text-left px-2 py-1.5 text-gray-500 font-medium">Title</th>
+              <th className="text-left px-2 py-1.5 text-gray-500 font-medium w-14">Start</th>
+              <th className="text-left px-2 py-1.5 text-gray-500 font-medium w-14">Dur</th>
+            </tr>
+          </thead>
+          <tbody>
+            {groups.map(({ segment, cues }) => (
+              <>
+                <tr key={segment?.id ?? 'unassigned'} className="border-b border-surface-border bg-surface-panel/50">
+                  <td colSpan={4} className="px-2 py-1">
+                    <span className="text-[9px] uppercase tracking-widest font-semibold text-gray-400">
+                      {segment ? segment.name : 'Unassigned'}
+                    </span>
+                    {segment && (
+                      <span className="ml-2 font-mono text-[9px] text-gray-500">
+                        {formatTime(segment.startTime)}–{formatTime(segment.endTime)}
+                      </span>
+                    )}
+                  </td>
+                </tr>
+                {cues.map((c) => (
+                  <tr key={c.num} className="border-b border-surface-border/50 last:border-0">
+                    <td className="px-2 py-1 text-gray-500">{c.num}</td>
+                    <td className="px-2 py-1 text-gray-300 truncate max-w-0 w-full">{c.name}</td>
+                    <td className="px-2 py-1 font-mono text-gray-500">{formatTime(c.startTime)}</td>
+                    <td className="px-2 py-1 font-mono text-gray-500">{formatDuration(c.duration)}</td>
+                  </tr>
+                ))}
+              </>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <button
+        onClick={handleExport}
+        disabled={busy}
+        className="w-full py-2 bg-accent hover:bg-accent-hover disabled:opacity-40 text-white text-sm font-medium rounded-lg transition-colors"
+      >
+        {busy ? 'Generating PDF…' : 'Save PDF…'}
+      </button>
+    </Dialog>
   )
 }
 

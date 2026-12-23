@@ -1,3 +1,4 @@
+import { BREATHWORK_PHASES } from '../types'
 import type { MfbAudioFeatures, BreathworkPhase } from '../types'
 
 // MFB tags arrive grouped by category ({ Hour: [...], Mood: [...] }). Slugs are
@@ -32,12 +33,18 @@ export function reconcileTags(
   return { tags, mfbTags: freshMfbTags }
 }
 
+/** The tags the user added themselves, for when a match is removed. Without a
+ *  snapshot of the MFB tags they can't be told apart, so none are kept. */
+export function userTagsOnly(tags: string[], mfbTags: string[] | undefined): string[] {
+  return mfbTags ? tags.filter((t) => !mfbTags.includes(t)) : []
+}
+
 /** Breathwork phase carried by the MFB "Hour" tag, if present. */
 export function hourPhase(groups: TagGroups | undefined | null): BreathworkPhase | null {
   const hour = groups?.['Hour']?.[0]
   if (!hour) return null
   const slug = typeof hour.slug === 'string' ? hour.slug : hour.slug?.en
-  return (slug as BreathworkPhase) ?? null
+  return BREATHWORK_PHASES.find((p) => p.value === slug)?.value ?? null
 }
 
 /**

@@ -33,6 +33,14 @@ const api: ElectronAPI = {
   autosaveSession: (sessionJson, sessionFilePath) => ipcRenderer.invoke('session:autosave', sessionJson, sessionFilePath),
   checkAutosave: () => ipcRenderer.invoke('session:checkAutosave'),
   clearAutosave: (sessionFilePath) => ipcRenderer.invoke('session:clearAutosave', sessionFilePath),
+  setUnsaved: (unsaved, filePath) => ipcRenderer.send('session:setUnsaved', unsaved, filePath),
+  onSaveBeforeClose: (save) => {
+    const handler = (): void => {
+      save().catch(() => false).then((ok) => ipcRenderer.send('session:saveBeforeCloseResult', ok))
+    }
+    ipcRenderer.on('session:saveBeforeClose', handler)
+    return () => { ipcRenderer.removeListener('session:saveBeforeClose', handler) }
+  },
 
   // Export
   showSaveAudio: (format) => ipcRenderer.invoke('dialog:showSaveAudio', format),
@@ -61,7 +69,6 @@ const api: ElectronAPI = {
   },
   readClipboardPath: () => ipcRenderer.invoke('shell:readClipboardPath'),
 
-  lookupLibraryFile: (filePath) => ipcRenderer.invoke('library:lookupFile', filePath),
   importFile: () => ipcRenderer.invoke('file:importFile'),
   pickFolder: () => ipcRenderer.invoke('file:pickFolder'),
   copyFiles: (srcPaths, destFolder) => ipcRenderer.invoke('file:copyFiles', srcPaths, destFolder),
@@ -104,12 +111,8 @@ const api: ElectronAPI = {
     return () => ipcRenderer.removeListener('session:fileOpened', handler)
   },
 
-  // MFB account (Mix's public search + login used by the clip PropertiesPanel)
-  mfbLogin: (email, password) => ipcRenderer.invoke('mfb:login', email, password),
-  mfbLogout: () => ipcRenderer.invoke('mfb:logout'),
-  mfbMe: () => ipcRenderer.invoke('mfb:me'),
+  // MFB track search, used by the Mix clip panel
   mfbSearchTracks: (query) => ipcRenderer.invoke('mfb:searchTracks', query),
-  mfbFetchTrack: (id) => ipcRenderer.invoke('mfb:fetchTrack', id),
 
   // ── Library: folder scanning ───────────────────────────────────────────────
   libraryPickFolder: () => ipcRenderer.invoke('library:pickFolder'),
@@ -131,6 +134,7 @@ const api: ElectronAPI = {
   // ── Library: audio analysis (peaks on a distinct channel from Mix's) ───────
   getLibraryPeaks: (filePath, numPeaks) => ipcRenderer.invoke('library:getWaveformPeaks', filePath, numPeaks),
   getFileDuration: (filePath) => ipcRenderer.invoke('audio:getFileDuration', filePath),
+  analyzeTransitions: (filePath) => ipcRenderer.invoke('audio:analyzeTransitions', filePath),
   analyzeCues: (filePath) => ipcRenderer.invoke('audio:analyzeCues', filePath),
   analyzeFeatures: (filePath, durationSec) => ipcRenderer.invoke('audio:analyzeFeatures', filePath, durationSec),
 

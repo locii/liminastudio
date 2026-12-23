@@ -2,10 +2,9 @@ import { useCallback, useRef, useState } from 'react'
 import type React from 'react'
 import { useSessionStore } from '../../store/sessionStore'
 import { useTransportStore } from '../../store/transportStore'
-import { useToastStore } from '../../store/toastStore'
 import { TrackVUMeter } from './TrackVUMeter'
 import type { Track, Clip } from '../../types'
-import { applyAutoGain } from '../../utils/autoGain'
+import { addFileToTrack } from '../../lib/addClip'
 
 
 function volAtPlayhead(clips: Clip[], playhead: number): number {
@@ -58,11 +57,8 @@ export function TrackHeader({ track, clips, height, onHeightChange, laneHeight, 
     setRenaming(true)
     setTimeout(() => nameInputRef.current?.select(), 0)
   }
-  const addClipToTrack = useSessionStore((s) => s.addClipToTrack)
-  const setWaveform = useSessionStore((s) => s.setWaveform)
   const selectTrack = useSessionStore((s) => s.selectTrack)
   const selectedTrackId = useSessionStore((s) => s.selectedTrackId)
-  const toast = useToastStore((s) => s.add)
   // Select the derived percentage, not the raw playhead, so the header only
   // re-renders when the displayed number changes rather than every frame.
   const volPct = useTransportStore((s) => Math.round(volAtPlayhead(clips, s.playhead) * 100))
@@ -86,17 +82,7 @@ export function TrackHeader({ track, clips, height, onHeightChange, laneHeight, 
   const handleAddClip = async (): Promise<void> => {
     const files = await window.electronAPI.openAudioFiles()
     for (const file of files) {
-      const clip = addClipToTrack({
-        trackId: track.id,
-        name: file.name.replace(/\.[^.]+$/, ''),
-        filePath: file.path,
-        duration: file.duration,
-      })
-      window.electronAPI
-        .getWaveformPeaks(file.path, 1200)
-        .then((peaks) => setWaveform(file.path, { peaks, loading: false }))
-        .catch(() => toast('Failed to load waveform', 'error'))
-      applyAutoGain(clip.id, file.path)
+      await addFileToTrack({ filePath: file.path, trackId: track.id, duration: file.duration })
     }
   }
 

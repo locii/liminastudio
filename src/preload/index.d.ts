@@ -1,7 +1,7 @@
 import type {
   WatchedFolder, LibraryFile, ScanResult, Catalogue, MfbMatch, MfbPlaylist,
   MfbPlaylistDetail, PlaylistTrackSearchResult, MfbAudioFeatures,
-  SpotifySearchCandidate, SessionPresetDTO, SessionPresetPayload,
+  SpotifySearchCandidate, MfbTrackDetail, MfbSearchResult, SessionPresetDTO, SessionPresetPayload,
 } from '../shared/types'
 
 export interface MfbMatchEntry {
@@ -41,15 +41,6 @@ export interface SpotifyImportResult {
   reason?: 'no_spotify_match' | 'exists_private'
 }
 
-export interface LibraryMfbData {
-  mfbTrackId: number
-  trackTitle: string
-  artist: string
-  albumImageUrl: string | null
-  tags: string[]
-  breathworkPhase: string | null
-}
-
 export interface AudioFileMeta {
   path: string
   name: string
@@ -74,6 +65,7 @@ export interface ExportConfig {
     crossfadeIn: number
     crossfadeOut: number
     volume: number
+    automation: { time: number; value: number }[]
   }[]
   tracks: {
     id: string
@@ -114,11 +106,16 @@ export interface ElectronAPI {
   revertToBackup: (filePath: string) => Promise<{ json: string; filePath: string } | null>
   getRecentSessions: () => Promise<string[]>
   openRecentSession: (filePath: string) => Promise<{ json: string; filePath: string } | null>
-  collectProject: (sessionJson: string, filePath: string) => Promise<string>
-  exportProjectZip: (sessionJson: string, filePath: string) => Promise<{ zipPath: string; updatedJson: string } | null>
+  /** Pass null to collect the session as saved on disk. */
+  collectProject: (sessionJson: string | null, filePath: string) => Promise<string>
+  exportProjectZip: (sessionJson: string | null, filePath: string) => Promise<{ zipPath: string; updatedJson: string } | null>
   autosaveSession: (sessionJson: string, sessionFilePath?: string) => Promise<void>
   checkAutosave: () => Promise<{ json: string; savedAt: string } | null>
   clearAutosave: (sessionFilePath?: string) => Promise<void>
+  /** Tell the main process whether closing would lose work, so it can ask first. */
+  setUnsaved: (unsaved: boolean, filePath: string | null) => void
+  /** Called when the user picks Save on quit; resolve true once it's on disk. */
+  onSaveBeforeClose: (save: () => Promise<boolean>) => () => void
 
   // Export
   showSaveAudio: (format: 'wav' | 'mp3') => Promise<string | null>
@@ -146,7 +143,6 @@ export interface ElectronAPI {
   makeFilesAvailable: (paths: string[]) => Promise<{ path: string; ok: boolean }[]>
   onMakeAvailableProgress: (callback: (p: { done: number; total: number; path: string; ok: boolean }) => void) => () => void
   readClipboardPath: () => Promise<string | null>
-  lookupLibraryFile: (filePath: string) => Promise<LibraryMfbData | null>
   importFile: () => Promise<{ content: string; filePath: string; ext: string } | null>
   pickFolder: () => Promise<string | null>
   copyFiles: (srcPaths: string[], destFolder: string) => Promise<Record<string, string>>
@@ -171,11 +167,7 @@ export interface ElectronAPI {
   onFileOpened: (callback: (filePath: string) => void) => () => void
 
   // MFB account
-  mfbLogin: (email: string, password: string) => Promise<{ id: number; name: string; email: string }>
-  mfbLogout: () => Promise<void>
-  mfbMe: () => Promise<{ id: number; name: string; email: string } | null>
-  mfbSearchTracks: (query: string) => Promise<{ id: number; title: string; artists: { name: string }[]; album: { title: string } }[]>
-  mfbFetchTrack: (id: number) => Promise<Record<string, unknown>>
+  mfbSearchTracks: (query: string) => Promise<MfbSearchResult[]>
 
   // ── Library: folder scanning ───────────────────────────────────────────────
   libraryPickFolder: () => Promise<string | null>
@@ -197,6 +189,8 @@ export interface ElectronAPI {
   // ── Library: audio analysis ────────────────────────────────────────────────
   getLibraryPeaks: (filePath: string, numPeaks?: number) => Promise<number[]>
   getFileDuration: (filePath: string) => Promise<number>
+  /** True length (0 if unreadable) and natural fade points, in seconds. Cached on disk. */
+  analyzeTransitions: (filePath: string) => Promise<{ duration: number; fadeIn: number; fadeOut: number }>
   analyzeCues: (filePath: string) => Promise<{ introEndMs: number | null; outroStartMs: number | null }>
   analyzeFeatures: (filePath: string, durationSec: number) => Promise<{ features: MfbAudioFeatures | null; retriable: boolean }>
 
@@ -207,7 +201,7 @@ export interface ElectronAPI {
 
   // ── MFB catalogue match engine ─────────────────────────────────────────────
   mfbCatalogueSearch: (query: string) => Promise<{ id: number; title: string; artist: string; album: string; slug?: string }[]>
-  mfbGetTrack: (id: number) => Promise<unknown>
+  mfbGetTrack: (id: number) => Promise<MfbTrackDetail>
   mfbMatchTracks: (entries: MfbMatchEntry[]) => Promise<MfbMatchResult[]>
   mfbRankMatches: (entry: MfbMatchEntry) => Promise<MfbRankResult[]>
   mfbClearCatalogue: () => Promise<void>

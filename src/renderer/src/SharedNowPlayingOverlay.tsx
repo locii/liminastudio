@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { mfbTrackUrl } from './library/types'
+import { formatClock } from './ui/format'
 
 const WAVEFORM_COLORS: [string, string][] = [
   ['#6366f1', '#818cf8'],
@@ -17,12 +18,6 @@ const WAVEFORM_COLORS: [string, string][] = [
 function pickColor(seed: string): [string, string] {
   const hash = seed.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0)
   return WAVEFORM_COLORS[hash % WAVEFORM_COLORS.length]
-}
-
-function formatTime(s: number): string {
-  const m = Math.floor(s / 60)
-  const sec = Math.floor(s % 60)
-  return `${m}:${String(sec).padStart(2, '0')}`
 }
 
 export interface SharedNowPlayingOverlayProps {
@@ -266,8 +261,8 @@ export function SharedNowPlayingOverlay({
               />
             </div>
             <div className="flex justify-between text-[10px] font-mono tabular-nums text-gray-500">
-              <span>{formatTime(currentTime)}</span>
-              {timeRemaining != null && <span>−{formatTime(timeRemaining)}</span>}
+              <span>{formatClock(currentTime)}</span>
+              {timeRemaining != null && <span>−{formatClock(timeRemaining)}</span>}
             </div>
           </div>
         )}

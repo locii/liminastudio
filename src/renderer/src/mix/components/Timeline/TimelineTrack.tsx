@@ -1,16 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { useSessionStore } from '../../store/sessionStore'
 import { useToastStore } from '../../store/toastStore'
 import { ClipBlock } from './ClipBlock'
 import { AutomationLane } from './AutomationLane'
 import { useDragContext } from './DragContext'
 import type { Clip, Track } from '../../types'
-import { applyAutoGain } from '../../utils/autoGain'
+import { addFileToTrack } from '../../lib/addClip'
 
-
-function peaksForClip(duration: number, zoom: number): number {
-  return Math.min(Math.ceil(duration * zoom), 50_000)
-}
 
 interface Props {
   track: Track
@@ -24,9 +19,6 @@ interface Props {
 }
 
 export function TimelineTrack({ track, tracks, clips, zoom, height, onHeightChange, laneHeight, onLaneHeightChange }: Props): JSX.Element {
-  const addClipToTrack = useSessionStore((s) => s.addClipToTrack)
-  const updateClip = useSessionStore((s) => s.updateClip)
-  const setWaveform = useSessionStore((s) => s.setWaveform)
   const toast = useToastStore((s) => s.add)
   const { getDragState, subscribe } = useDragContext()
 
@@ -54,20 +46,8 @@ export function TimelineTrack({ track, tracks, clips, zoom, height, onHeightChan
     setCtxMenu(null)
     const filePath = await window.electronAPI.readClipboardPath()
     if (!filePath) { toast('No valid audio file on clipboard', 'error'); return }
-    const meta = await window.electronAPI.getAudioMetadata(filePath)
-    if (!meta) { toast(`Could not read: ${filePath.split('/').pop()}`, 'error'); return }
-    const clip = addClipToTrack({
-      trackId: track.id,
-      name: filePath.split('/').pop()?.replace(/\.[^.]+$/, '') ?? 'clip',
-      filePath,
-      duration: meta.duration,
-      startTime: atTime,
-    })
-    window.electronAPI.getWaveformPeaks(filePath, peaksForClip(meta.duration, zoom))
-      .then((peaks) => setWaveform(filePath, { peaks, loading: false }))
-      .catch(console.error)
-    applyAutoGain(clip.id, filePath)
-  }, [track.id, zoom, addClipToTrack, updateClip, setWaveform, toast])
+    await addFileToTrack({ filePath, trackId: track.id, startTime: atTime })
+  }, [track.id, toast])
 
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -98,56 +78,23 @@ export function TimelineTrack({ track, tracks, clips, zoom, height, onHeightChan
       e.dataTransfer.getData('application/x-limina-filepath') ||
       e.dataTransfer.getData('text/plain')
 
-    const sources: Array<{ filePath: string; fileName: string }> = []
-
+    const paths: string[] = []
     if (nativeFiles.length > 0) {
       for (const f of nativeFiles) {
         // Electron 32+ dropped File.path; resolve via webUtils in the preload.
-        const fp = window.electronAPI.getPathForFile(f)
-        if (fp) sources.push({ filePath: fp, fileName: f.name })
+        const path = window.electronAPI.getPathForFile(f)
+        if (path) paths.push(path)
       }
-    } else if (libraryPath) {
-      const ext = libraryPath.split('.').pop()?.toLowerCase() ?? ''
-      if (audioExts.has(ext)) {
-        const fileName = libraryPath.split('/').pop() ?? libraryPath
-        sources.push({ filePath: libraryPath, fileName })
-      }
+    } else if (libraryPath && audioExts.has(libraryPath.split('.').pop()?.toLowerCase() ?? '')) {
+      paths.push(libraryPath)
     }
 
-    if (sources.length === 0) return
-
-    let offsetTime = dropTime
-    for (const { filePath, fileName } of sources) {
-      const meta = await window.electronAPI.getAudioMetadata(filePath)
-      if (!meta) { toast(`Could not read: ${fileName}`, 'error'); continue }
-      const clip = addClipToTrack({
-        trackId: track.id,
-        name: fileName.replace(/\.[^.]+$/, ''),
-        filePath,
-        duration: meta.duration,
-        startTime: offsetTime,
-      })
-      window.electronAPI
-        .getWaveformPeaks(filePath, peaksForClip(meta.duration, zoom))
-        .then((peaks) => setWaveform(filePath, { peaks, loading: false }))
-        .catch(console.error)
-      applyAutoGain(clip.id, filePath)
-      window.electronAPI
-        .lookupLibraryFile(filePath)
-        .then((data) => {
-          if (data) updateClip(clip.id, {
-            mfbTrackId: data.mfbTrackId,
-            mfbTrackTitle: data.trackTitle || undefined,
-            mfbArtist: data.artist || undefined,
-            mfbAlbumImageUrl: data.albumImageUrl ?? undefined,
-            mfbTags: data.tags,
-            mfbBreathworkPhase: data.breathworkPhase,
-          })
-        })
-        .catch(() => {})
-      offsetTime += meta.duration
+    let startTime = dropTime
+    for (const filePath of paths) {
+      const clip = await addFileToTrack({ filePath, trackId: track.id, startTime })
+      if (clip) startTime += clip.duration
     }
-  }, [track.id, zoom, addClipToTrack, updateClip, setWaveform, toast])
+  }, [track.id, zoom])
 
   return (
     <div

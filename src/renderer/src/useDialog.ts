@@ -4,6 +4,10 @@ import type { RefObject } from 'react'
 // Open dialogs, innermost last — only the top one reacts to Escape/Tab.
 const stack: symbol[] = []
 
+/** True while any dialog is open. Workspace shortcuts (Space, Delete…) must check
+ *  this, or they act on the screen behind the dialog. */
+export const isDialogOpen = (): boolean => stack.length > 0
+
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 

@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useSessionStore } from '../../store/sessionStore'
+import { metadataFromLibrary } from '../../lib/clipMetadata'
+import { rebuildWaveform } from '../../lib/waveforms'
 import { useTransportStore } from '../../store/transportStore'
 import { useDragContext } from './DragContext'
 import { MiniWaveform } from './MiniWaveform'
 import { audioEngine } from '../../audio/audioEngine'
 import { showFilePathInLibrary } from '../../../navigate'
 import { useToastStore } from '../../store/toastStore'
+import { fadeInGain, fadeOutGain } from '../../../../../shared/mixGain'
 import type { Clip, Track } from '../../types'
 
 interface Props {
@@ -19,22 +22,20 @@ interface Props {
 
 const MIN_CLIP_DURATION = 1
 
-export function ClipBlock({ clip, track, tracks, zoom, trackHeight }: Props): JSX.Element {
-  const waveforms = useSessionStore((s) => s.waveforms)
-  const waveformData = waveforms[clip.filePath]
+// Memoised: during a drag or a waveform load only the clips that changed redraw.
+export const ClipBlock = memo(function ClipBlock({ clip, track, tracks, zoom, trackHeight }: Props): JSX.Element {
+  const waveformData = useSessionStore((s) => s.waveforms[clip.filePath])
   const isMissing = waveformData?.missing === true
-  const selectedClipIds = useSessionStore((s) => s.selectedClipIds)
+  const isSelected = useSessionStore((s) => s.selectedClipIds.includes(clip.id))
   const updateClip = useSessionStore((s) => s.updateClip)
   const updateClipSilent = useSessionStore((s) => s.updateClipSilent)
   const pushHistorySnapshot = useSessionStore((s) => s.pushHistorySnapshot)
-  const setWaveform = useSessionStore((s) => s.setWaveform)
   const removeClip = useSessionStore((s) => s.removeClip)
   const splitClip = useSessionStore((s) => s.splitClip)
   const duplicateClip = useSessionStore((s) => s.duplicateClip)
   const selectClip = useSessionStore((s) => s.selectClip)
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null)
   const { setDragState } = useDragContext()
-  const isSelected = selectedClipIds.includes(clip.id)
 
   const effectiveDuration = clip.duration - clip.trimStart - clip.trimEnd
   const width = Math.max(4, effectiveDuration * zoom)
@@ -328,18 +329,8 @@ export function ClipBlock({ clip, track, tracks, zoom, trackHeight }: Props): JS
     if (!(clip.duration > 0) && dur > 0) {
       useSessionStore.getState().healClipDuration(clip.id, dur)
     }
-    const zoom = useTransportStore.getState().zoom
-    const numPeaks = Math.min(Math.ceil((dur || clip.duration || 300) * zoom), 50_000)
-    setWaveform(picked, { trackId: track.id, peaks: [], loading: true, missing: false })
-    window.electronAPI
-      .getWaveformPeaks(picked, numPeaks)
-      .then((peaks) =>
-        setWaveform(picked, peaks.some((v) => v !== 0)
-          ? { peaks, loading: false, missing: false }
-          : { peaks: [], loading: false, missing: true })
-      )
-      .catch(() => setWaveform(picked, { peaks: [], loading: false, missing: true }))
-  }, [clip.id, clip.duration, track.id, updateClip, setWaveform])
+    await rebuildWaveform(picked, dur || clip.duration)
+  }, [clip.id, clip.duration, updateClip])
 
   return (
     <>
@@ -552,21 +543,7 @@ export function ClipBlock({ clip, track, tracks, zoom, trackHeight }: Props): JS
         <button
           className="w-full text-left px-3 py-1.5 hover:bg-surface-hover text-gray-300 transition-colors"
           onClick={() => {
-            // Keep `missing` in sync: a successful decode must clear a stale
-            // missing:true (setWaveform merges, so an old flag otherwise keeps the
-            // waveform hidden behind the placeholder — "rebuild does nothing").
-            // A decode that yields no real audio flags the clip as missing so it
-            // shows the red placeholder + Locate affordance instead of a blank clip.
-            const numPeaks = Math.min(Math.ceil((clip.duration || 300) * zoom), 50_000)
-            setWaveform(clip.filePath, { peaks: [], loading: true })
-            window.electronAPI
-              .getWaveformPeaks(clip.filePath, numPeaks)
-              .then((peaks) =>
-                setWaveform(clip.filePath, peaks.some((v) => v !== 0)
-                  ? { peaks, loading: false, missing: false }
-                  : { peaks: [], loading: false, missing: true })
-              )
-              .catch(() => setWaveform(clip.filePath, { peaks: [], loading: false, missing: true }))
+            void rebuildWaveform(clip.filePath, clip.duration)
             setCtxMenu(null)
           }}
         >
@@ -575,19 +552,7 @@ export function ClipBlock({ clip, track, tracks, zoom, trackHeight }: Props): JS
         <button
           className="w-full text-left px-3 py-1.5 hover:bg-surface-hover text-gray-300 transition-colors"
           onClick={() => {
-            window.electronAPI
-              .lookupLibraryFile(clip.filePath)
-              .then((data) => {
-                if (data) updateClip(clip.id, {
-                  mfbTrackId: data.mfbTrackId,
-                  mfbTrackTitle: data.trackTitle || undefined,
-                  mfbArtist: data.artist || undefined,
-                  mfbAlbumImageUrl: data.albumImageUrl ?? undefined,
-                  mfbTags: data.tags,
-                  mfbBreathworkPhase: data.breathworkPhase,
-                })
-              })
-              .catch(() => {})
+            void metadataFromLibrary(clip.filePath).then((meta) => { if (meta) updateClip(clip.id, meta) })
             setCtxMenu(null)
           }}
         >
@@ -605,21 +570,19 @@ export function ClipBlock({ clip, track, tracks, zoom, trackHeight }: Props): JS
     )}
     </>
   )
-}
+})
 
 // ── Fade curve SVG — power-law shape, curve: -1 (concave) → 0 (linear) → 1 (convex) ──
 
 const CURVE_POINTS = 32
 
 function FadeCurve({ direction, color, curve }: { direction: 'in' | 'out'; color: string; curve: number }): JSX.Element {
-  // exponent: curve=1→0.25 (very convex), curve=0.5→0.5 (eq-power), curve=0→1 (linear), curve=-1→4 (very concave)
-  const exponent = Math.pow(4, -curve)
   const pts: string[] = []
 
   const yAt = (t: number): number =>
     direction === 'out'
-      ? (1 - Math.pow(1 - t, exponent)) * 100   // starts y=0 (full gain), ends y=100 (silent)
-      : (1 - Math.pow(t, exponent)) * 100        // starts y=100 (silent), ends y=0 (full gain)
+      ? (1 - fadeOutGain(t, curve)) * 100   // starts y=0 (full gain), ends y=100 (silent)
+      : (1 - fadeInGain(t, curve)) * 100        // starts y=100 (silent), ends y=0 (full gain)
 
   if (direction === 'out') {
     pts.push('0,0')

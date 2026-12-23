@@ -1,17 +1,10 @@
 import { useTransportStore } from '../store/transportStore'
 import type { Clip, Track } from '../types'
+import { audibleTracks, automationGain, fadeInGain, fadeOutGain, sortPoints } from '../../../../shared/mixGain'
 import { audioFileUrl, getAudioServerBase } from '../../library/lib/audioStreamUrl'
 
-// scale lets callers produce curves in [0, scale] rather than [0, 1] so that
-// setValueCurveAtTime never jumps above the clip's intended baseGain.
-function buildFadeCurve(length: number, fadeOut: boolean, curveParam: number, scale = 1): Float32Array {
-  const exponent = Math.pow(4, -curveParam)
-  const arr = new Float32Array(length)
-  for (let i = 0; i < length; i++) {
-    const t = i / (length - 1)
-    arr[i] = scale * (fadeOut ? Math.pow(1 - t, exponent) : Math.pow(t, exponent))
-  }
-  return arr
+function buildFadeCurve(length: number, gainAt: (t: number, curve: number) => number, curve: number): Float32Array {
+  return Float32Array.from({ length }, (_, i) => gainAt(i / (length - 1), curve))
 }
 
 class AudioEngine {
@@ -189,10 +182,10 @@ class AudioEngine {
       initialFade = 0
     } else if (fadeIn > 0 && seekPosition < clip.startTime + fadeIn) {
       const tInFade = (seekPosition - clip.startTime) / fadeIn
-      initialFade = Math.pow(tInFade, Math.pow(4, -(clip.fadeInCurve ?? 0.5)))
+      initialFade = fadeInGain(tInFade, clip.fadeInCurve ?? 0.5)
     } else if (fadeOut > 0 && seekPosition > clipEnd - fadeOut) {
       const tInFade = (seekPosition - (clipEnd - fadeOut)) / fadeOut
-      initialFade = Math.pow(1 - tInFade, Math.pow(4, -(clip.fadeOutCurve ?? 0.5)))
+      initialFade = fadeOutGain(tInFade, clip.fadeOutCurve ?? 0.5)
     } else {
       initialFade = 1
     }
@@ -301,7 +294,7 @@ class AudioEngine {
     if (fadeIn > 0) {
       const fadeInEnd = clip.startTime + fadeIn
       if (seekPosition < fadeInEnd) {
-        const curve = buildFadeCurve(256, false, clip.fadeInCurve ?? 0.5)
+        const curve = buildFadeCurve(256, fadeInGain, clip.fadeInCurve ?? 0.5)
         const delay = Math.max(0, clip.startTime - seekPosition)
 
         if (seekPosition <= clip.startTime) {
@@ -325,7 +318,7 @@ class AudioEngine {
       const fadeOutStart = clipEnd - fadeOut
       const delayToFadeOut = fadeOutStart - seekPosition
       if (delayToFadeOut > -fadeOut) {
-        const curve = buildFadeCurve(256, true, clip.fadeOutCurve ?? 0.5)
+        const curve = buildFadeCurve(256, fadeOutGain, clip.fadeOutCurve ?? 0.5)
 
         if (delayToFadeOut >= 0) {
           const audioTime = now + delayToFadeOut
@@ -347,24 +340,10 @@ class AudioEngine {
 
     // ── Volume automation (on clipAutoGain, independent of fade curves) ────
     if (clip.automation && clip.automation.length > 0) {
-      const sorted = [...clip.automation].sort((a, b) => a.time - b.time)
+      const sorted = sortPoints(clip.automation)
       const tInClip = Math.max(0, seekPosition - clip.startTime)
 
-      let initialValue = sorted[0].value
-      if (tInClip >= sorted[sorted.length - 1].time) {
-        initialValue = sorted[sorted.length - 1].value
-      } else if (tInClip > sorted[0].time) {
-        for (let i = 0; i < sorted.length - 1; i++) {
-          const a = sorted[i]
-          const b = sorted[i + 1]
-          if (tInClip >= a.time && tInClip <= b.time) {
-            const frac = (tInClip - a.time) / (b.time - a.time)
-            initialValue = a.value + frac * (b.value - a.value)
-            break
-          }
-        }
-      }
-
+      const initialValue = automationGain(sorted, tInClip)
       clipAutoGain.gain.setValueAtTime(baseGain * initialValue, now)
       for (const pt of sorted) {
         const ptAudioTime = now + (clip.startTime + pt.time - seekPosition)
@@ -379,8 +358,7 @@ class AudioEngine {
   // Clips already in activeElements are skipped (already scheduled).
   private scheduleWindowFrom(seekPos: number): void {
     const windowEnd = seekPos + this.scheduleWindowSec
-    const trackMap = new Map(this.lastTracks.map((t) => [t.id, t]))
-    const hasSolo = this.lastTracks.some((t) => t.solo && !t.muted)
+    const audible = new Map(audibleTracks(this.lastTracks).map((t) => [t.id, t]))
     for (const clip of this.lastClips) {
       if (this.activeElements.has(clip.id)) continue
       if (this.finishedClips.has(clip.id)) continue
@@ -388,9 +366,8 @@ class AudioEngine {
       const clipEnd = clip.startTime + clip.duration - clip.trimStart - clip.trimEnd
       if (seekPos >= clipEnd) continue           // already past
       if (clip.startTime > windowEnd) continue  // too far ahead
-      const track = trackMap.get(clip.trackId)
-      if (!track || track.muted) continue
-      if (hasSolo && !track.solo) continue
+      const track = audible.get(clip.trackId)
+      if (!track) continue
       this.scheduleClip(clip, track, seekPos)
     }
   }
@@ -444,13 +421,11 @@ class AudioEngine {
       // removed, or now silenced by mute/solo). Untouched clips keep playing
       // without a gap; volume-only edits were already ramped by updateVolume.
       const clipMap = new Map(this.lastClips.map((c) => [c.id, c]))
-      const trackMap = new Map(this.lastTracks.map((t) => [t.id, t]))
-      const hasSolo = this.lastTracks.some((t) => t.solo && !t.muted)
+      const audible = new Map(audibleTracks(this.lastTracks).map((t) => [t.id, t]))
       for (const id of [...this.activeElements.keys()]) {
         const clip = clipMap.get(id)
-        const track = clip ? trackMap.get(clip.trackId) : undefined
-        const silenced = !track || track.muted || (hasSolo && !track.solo)
-        if (!clip || !track || silenced || this.activeSigs.get(id) !== this.clipSignature(clip, track)) {
+        const track = clip ? audible.get(clip.trackId) : undefined
+        if (!clip || !track || this.activeSigs.get(id) !== this.clipSignature(clip, track)) {
           this.releaseClip(id)
         }
       }

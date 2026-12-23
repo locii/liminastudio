@@ -98,14 +98,14 @@ export interface LibraryFile {
   appleMusicUrl: string | null
   introEndMs: number | null       // ms from start where intro ends; null = auto-detect on export
   outroStartMs: number | null     // ms from start where outro begins; null = auto-detect on export
-  fadeInCurve: number   // 0 = cut, 0.5 = linear, 1.0 = exponential
+  fadeInCurve: number   // -1 (slow) → 0 (default) → 1 (fast)
   fadeOutCurve: number
   clipStartMs: number | null      // ms from file start where clip begins; null = file start
   clipEndMs: number | null        // ms from file start where clip ends; null = file end
   cuesAnalyzed: boolean           // whether the Auto-Mix cue scan has run (populates intro/outro)
 }
 
-export interface MfbTag { id: number; name: string; slug: { en: string } }
+export interface MfbTag { id: number; name: string; slug: { en: string } | string | null }
 
 export interface MfbAudioFeatures {
   intensity: number
@@ -123,18 +123,32 @@ export interface MfbAudioFeatures {
   tension: number
 }
 
-export interface MfbMatch {
+/** A track as `GET /tracks/{id}` returns it. */
+export interface MfbTrackDetail {
   id: number
   title: string
-  slug?: string
+  description: string | null
+  preview_url?: string | null
   artists: { id: number; name: string }[]
-  album: { id: number; title: string; image_url: string }
-  audio_features?: MfbAudioFeatures
+  album: { id: number; title: string; image_url: string | null } | null
   tags: Record<string, MfbTag[]>
-  description: string
-  bandcamp_url?: string
-  beatport_url?: string
-  apple_music_url?: string
+  /** Full of nulls while the track is still being analysed. */
+  audio_features?: MfbAudioFeatures
+  streaming?: { bandcamp_url?: string | null }
+}
+
+/** A catalogue track suggested for a local file. */
+export interface MfbMatch extends Omit<MfbTrackDetail, 'album'> {
+  slug?: string
+  album: NonNullable<MfbTrackDetail['album']>
+}
+
+/** A track as `GET /tracks/search` returns it. */
+export interface MfbSearchResult {
+  id: number
+  title: string
+  artists: { id: number; name: string }[]
+  album: { id: number; title: string; image_url: string | null } | null
 }
 
 /** A Spotify search result shown in the import picker for the user to choose. */

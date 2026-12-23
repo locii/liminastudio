@@ -22,7 +22,8 @@ export function currentWorkspace(): Workspace {
 }
 
 export function goToWorkspace(w: Workspace): void {
-  if (w === currentWorkspace()) return
+  // Home isn't a workspace, so from there every one of them is somewhere else.
+  if (useUIStore.getState().surface !== 'home' && w === currentWorkspace()) return
   const lib = useLibraryStore.getState()
   const ui = useUIStore.getState()
   requestNavigate(() => {

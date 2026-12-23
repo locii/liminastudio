@@ -3,6 +3,8 @@ import { useLibraryStore } from '../store/libraryStore'
 import { useUpdaterStore } from '../store/updaterStore'
 import { audioStreamUrl, getAudioServerBase } from '../lib/audioStreamUrl'
 import { NowPlayingOverlay } from './NowPlayingOverlay'
+import { formatClock } from '../../ui/format'
+import { isDialogOpen } from '../../useDialog'
 
 const WAVEFORM_COLORS: [string, string][] = [
   ['#6366f1', '#818cf8'],
@@ -20,12 +22,6 @@ const WAVEFORM_COLORS: [string, string][] = [
 function pickColor(fileId: string): [string, string] {
   const hash = fileId.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0)
   return WAVEFORM_COLORS[hash % WAVEFORM_COLORS.length]
-}
-
-function formatTime(s: number): string {
-  const m = Math.floor(s / 60)
-  const sec = Math.floor(s % 60)
-  return `${m}:${String(sec).padStart(2, '0')}`
 }
 
 export function PlayerBar(): JSX.Element | null {
@@ -226,7 +222,7 @@ export function PlayerBar(): JSX.Element | null {
 
   useEffect(() => {
     const handler = (e: KeyboardEvent): void => {
-      if (!file) return
+      if (!file || isDialogOpen()) return
       const tag = (e.target as HTMLElement).tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA') return
       // In Session Mode the arrows belong to the live session (MixPanel's
@@ -407,9 +403,9 @@ export function PlayerBar(): JSX.Element | null {
 
       {/* Time */}
       <span className="font-mono text-[10px] tabular-nums text-gray-500 shrink-0 text-right w-20">
-        {formatTime(currentTime)}
+        {formatClock(currentTime)}
         <span className="mx-0.5 text-gray-600">/</span>
-        {formatTime(file.duration)}
+        {formatClock(file.duration)}
       </span>
 
       {/* Update status + version */}

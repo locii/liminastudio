@@ -1,6 +1,5 @@
 import type { LibraryFile } from './library/types'
 import type { SessionPlayedTrack } from './library/store/libraryStore'
-import { audioStreamUrl, getAudioServerBase } from './library/lib/audioStreamUrl'
 
 /**
  * Builds an editable Mix session (two alternating tracks, A/B, with cue-point /
@@ -17,85 +16,7 @@ export const SEGMENT_COLORS = [
   '#f59e0b', '#ef4444', '#a855f7', '#ec4899',
 ]
 
-const ANALYSIS_WINDOW_S = 0.5
-const FADE_OUT_THRESHOLD = 0.025   // ~-32 dBFS: below = silence tail
-const CONTENT_THRESHOLD_RATIO = 0.25  // main content starts when RMS exceeds 25% of track peak
-const MAX_FADEOUT_S = 20
-const MAX_FADEIN_S = 30
-const MIN_FADE_S = 0.5
-const ANALYZE_TIMEOUT_MS = 15_000
 const NON_CUE_FADEIN_BUFFER_S = 3  // extra fade-in time beyond detected content start for tracks without manual cue points
-
-function windowRMS(data: Float32Array, startSample: number, windowSamples: number): number {
-  let sum = 0
-  const end = Math.min(startSample + windowSamples, data.length)
-  for (let i = startSample; i < end; i++) sum += data[i] * data[i]
-  return Math.sqrt(sum / (end - startSample))
-}
-
-async function analyzeTransitions(filePath: string, sampleRate: number, serverBase: string): Promise<{ fadeIn: number; fadeOut: number }> {
-  const defaults = { fadeIn: 3, fadeOut: 8 }
-  const work = async (): Promise<{ fadeIn: number; fadeOut: number }> => {
-    const res = await fetch(audioStreamUrl(serverBase, filePath, sampleRate))
-    const arrayBuffer = await res.arrayBuffer()
-    const ctx = new AudioContext()
-    const audio = await ctx.decodeAudioData(arrayBuffer)
-    ctx.close()
-
-    const sr = audio.sampleRate
-    const winSamples = Math.floor(ANALYSIS_WINDOW_S * sr)
-
-    // Mix to mono
-    const mono = new Float32Array(audio.length)
-    for (let ch = 0; ch < audio.numberOfChannels; ch++) {
-      const chData = audio.getChannelData(ch)
-      for (let i = 0; i < audio.length; i++) mono[i] += chData[i] / audio.numberOfChannels
-    }
-
-    // Find peak RMS of the track body (skip first/last 5% to avoid artifacts)
-    const bodyStart = Math.floor(mono.length * 0.05)
-    const bodyEnd = Math.floor(mono.length * 0.95)
-    let peakRms = 0
-    for (let i = bodyStart; i < bodyEnd; i += winSamples) {
-      const rms = windowRMS(mono, i, winSamples)
-      if (rms > peakRms) peakRms = rms
-    }
-    // Main content threshold: relative to the track's own peak level
-    const contentThreshold = Math.max(peakRms * CONTENT_THRESHOLD_RATIO, FADE_OUT_THRESHOLD)
-
-    // Scan from end backwards — find last window with signal above silence threshold
-    let fadeOut = MAX_FADEOUT_S
-    const outScanStart = Math.max(0, mono.length - Math.floor(MAX_FADEOUT_S * sr))
-    for (let i = mono.length - winSamples; i >= outScanStart; i -= winSamples) {
-      if (windowRMS(mono, i, winSamples) > FADE_OUT_THRESHOLD) {
-        fadeOut = (mono.length - i) / sr
-        break
-      }
-    }
-
-    // Find main content start — first window that clears the relative threshold
-    let fadeIn: number
-    const inScanEnd = Math.min(mono.length, Math.floor(MAX_FADEIN_S * sr))
-    if (windowRMS(mono, 0, winSamples) >= contentThreshold) {
-      fadeIn = MIN_FADE_S  // track opens at full content immediately
-    } else {
-      fadeIn = MAX_FADEIN_S
-      for (let i = winSamples; i < inScanEnd; i += winSamples) {
-        if (windowRMS(mono, i, winSamples) >= contentThreshold) {
-          fadeIn = i / sr
-          break
-        }
-      }
-    }
-
-    return { fadeIn, fadeOut }
-  }
-
-  const timeout = new Promise<{ fadeIn: number; fadeOut: number }>((resolve) =>
-    setTimeout(() => resolve(defaults), ANALYZE_TIMEOUT_MS)
-  )
-  return Promise.race([work().catch(() => defaults), timeout])
-}
 
 /** One track in the ordered set, with optional metadata overrides (e.g. an MFB playlist supplies authoritative title/artist/artwork). */
 export interface MixItem {
@@ -120,25 +41,19 @@ export interface SegmentSpan {
  */
 export async function buildTwoTrackMix(items: MixItem[], segmentSpans?: SegmentSpan[]): Promise<object> {
   const orderedFiles = items.map((it) => it.file)
-  const serverBase = await getAudioServerBase()
 
-  // True durations (ffmpeg — WAV RIFF headers lie) + transition analysis, in parallel.
-  const [trueDurations, analyses] = await Promise.all([
-    Promise.all(orderedFiles.map((f) =>
-      window.electronAPI.getFileDuration(f.filePath).then((d) => d > 0 ? d : f.duration)
-    )),
-    Promise.all(orderedFiles.map((f) => {
-      if (f.introEndMs != null && f.outroStartMs != null) {
-        const clipStartMs = f.clipStartMs ?? 0
-        const clipEndMs = f.clipEndMs ?? Math.round(f.duration * 1000)
-        return Promise.resolve({
-          fadeIn: (f.introEndMs - clipStartMs) / 1000,
-          fadeOut: (clipEndMs - f.outroStartMs) / 1000,
-        })
-      }
-      return analyzeTransitions(f.filePath, f.sampleRate, serverBase)
-    })),
-  ])
+  // True durations (WAV headers lie) and natural fade points, measured with
+  // ffmpeg in the main process: one decode per file, a few at a time, cached.
+  const measured = await Promise.all(orderedFiles.map((f) => window.electronAPI.analyzeTransitions(f.filePath)))
+  const trueDurations = orderedFiles.map((f, i) => (measured[i].duration > 0 ? measured[i].duration : f.duration))
+  const analyses = orderedFiles.map((f, i) => {
+    if (f.introEndMs == null || f.outroStartMs == null) return measured[i]
+    const clipEndMs = f.clipEndMs ?? Math.round(f.duration * 1000)
+    return {
+      fadeIn: (f.introEndMs - (f.clipStartMs ?? 0)) / 1000,
+      fadeOut: (clipEndMs - f.outroStartMs) / 1000,
+    }
+  })
 
   const trackAId = crypto.randomUUID()
   const trackBId = crypto.randomUUID()

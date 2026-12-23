@@ -1,12 +1,7 @@
 import { useSessionStore } from '../store/sessionStore'
-import { useTransportStore } from '../store/transportStore'
 import { useToastStore } from '../store/toastStore'
 import type { LibraryFile } from '../../library/types'
-import { applyAutoGain } from './autoGain'
-
-function peaksForClip(duration: number, zoom: number): number {
-  return Math.min(Math.ceil(duration * zoom), 50_000)
-}
+import { finishAddingClip } from '../lib/addClip'
 
 /**
  * Append a Library file to the current Mix session (alternating Track A/B
@@ -19,7 +14,6 @@ function peaksForClip(duration: number, zoom: number): number {
  * lands as a zero-length sliver.
  */
 export async function addLibraryFileToMix(f: LibraryFile, opts?: { silent?: boolean }): Promise<void> {
-  const zoom = useTransportStore.getState().zoom
   const name = (f.trackTitle || f.fileName).replace(/\.[^.]+$/, '')
 
   let duration = f.duration
@@ -45,24 +39,7 @@ export async function addLibraryFileToMix(f: LibraryFile, opts?: { silent?: bool
     })
   }
 
-  window.electronAPI
-    .getWaveformPeaks(f.filePath, peaksForClip(duration, zoom))
-    .then((peaks) => useSessionStore.getState().setWaveform(f.filePath, { peaks, loading: false }))
-    .catch(() => useSessionStore.getState().setWaveform(f.filePath, { peaks: [], loading: false }))
-  applyAutoGain(clip.id, f.filePath)
-  window.electronAPI
-    .lookupLibraryFile(f.filePath)
-    .then((data) => {
-      if (data) useSessionStore.getState().updateClip(clip.id, {
-        mfbTrackId: data.mfbTrackId,
-        mfbTrackTitle: data.trackTitle || undefined,
-        mfbArtist: data.artist || undefined,
-        mfbAlbumImageUrl: data.albumImageUrl ?? undefined,
-        mfbTags: data.tags,
-        mfbBreathworkPhase: data.breathworkPhase,
-      })
-    })
-    .catch(() => {})
+  finishAddingClip(clip)
 
   if (!opts?.silent) {
     useToastStore.getState().add(`Added “${f.trackTitle || f.fileName}” to Mix`, 'success', 2000)

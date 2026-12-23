@@ -9,24 +9,12 @@ permissions:
   contents: write
 
 jobs:
-  # electron-vite builds don't type-check, so catch TS errors before anything ships.
-  typecheck:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Typecheck
-        run: npm run typecheck
+  # Type errors and failing tests stop the release before anything is built.
+  check:
+    uses: ./.github/workflows/ci.yml
 
   prepare-release:
-    needs: typecheck
+    needs: check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

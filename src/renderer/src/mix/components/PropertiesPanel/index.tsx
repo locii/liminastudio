@@ -5,6 +5,11 @@ import { useLibraryStore } from '../../../library/store/libraryStore'
 import { MixCueEditorModal } from '../../../library/components/MixCueEditorModal'
 import { showFilePathInLibrary } from '../../../navigate'
 import { autoGainFor } from '../../utils/autoGain'
+import { metadataFromTrack } from '../../lib/clipMetadata'
+import { ipcErrorMessage } from '../../../ipcError'
+import type { MfbSearchResult } from '../../../library/types'
+import { formatTenths } from '../../../ui/format'
+import { ConfirmDialog, Dialog } from '../../../ui/Dialog'
 
 /** The cue-point payload emitted by MixCueEditorModal.onSave. */
 type CueUpdates = {
@@ -14,22 +19,6 @@ type CueUpdates = {
   fadeOutCurve: number
   clipStartMs: number | null
   clipEndMs: number | null
-}
-
-function formatDuration(s: number): string {
-  const h = Math.floor(s / 3600)
-  const m = Math.floor((s % 3600) / 60)
-  const sec = Math.floor(s % 60)
-  const ms = Math.round((s % 1) * 10)
-  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${ms}`
-  return `${m}:${String(sec).padStart(2, '0')}.${ms}`
-}
-
-function formatCueMs(ms: number): string {
-  const s = ms / 1000
-  const m = Math.floor(s / 60)
-  const sec = (s % 60).toFixed(1)
-  return `${m}:${sec.padStart(4, '0')}`
 }
 
 
@@ -49,7 +38,8 @@ export function PropertiesPanel(): JSX.Element {
   const [cueEditorOpen, setCueEditorOpen] = useState(false)
   const [pendingCueApply, setPendingCueApply] = useState<CueUpdates | null>(null)
 
-  const [mfbUser, setMfbUser] = useState<{ id: number; name: string; email: string } | null | undefined>(undefined)
+  const mfbUser = useLibraryStore((s) => s.userAccount)
+  const setMfbUser = useLibraryStore((s) => s.setUserAccount)
   const [mfbLoginOpen, setMfbLoginOpen] = useState(false)
   const [mfbEmail, setMfbEmail] = useState('')
   const [mfbPassword, setMfbPassword] = useState('')
@@ -60,13 +50,9 @@ export function PropertiesPanel(): JSX.Element {
 
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
-  const [searchResults, setSearchResults] = useState<{ id: number; title: string; artists: { name: string }[]; album: { title: string } }[]>([])
+  const [searchResults, setSearchResults] = useState<MfbSearchResult[]>([])
   const [searchPending, setSearchPending] = useState(false)
   const searchDebounce = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  useEffect(() => {
-    window.electronAPI.mfbMe().then(setMfbUser)
-  }, [])
 
   useEffect(() => {
     setSearchOpen(false)
@@ -81,20 +67,20 @@ export function PropertiesPanel(): JSX.Element {
     setMfbLoginError('')
     setMfbLoginPending(true)
     try {
-      const user = await window.electronAPI.mfbLogin(mfbEmail, mfbPassword)
+      const user = await window.electronAPI.authLogin(mfbEmail, mfbPassword)
       setMfbUser(user)
       setMfbLoginOpen(false)
       setMfbEmail('')
       setMfbPassword('')
     } catch (err) {
-      setMfbLoginError(err instanceof Error ? err.message : 'Login failed')
+      setMfbLoginError(ipcErrorMessage(err))
     } finally {
       setMfbLoginPending(false)
     }
   }
 
   async function handleMfbLogout(): Promise<void> {
-    await window.electronAPI.mfbLogout()
+    await window.electronAPI.authLogout()
     setMfbUser(null)
   }
 
@@ -102,20 +88,7 @@ export function PropertiesPanel(): JSX.Element {
     if (syncPending) return
     setSyncPending(true)
     try {
-      const data = await window.electronAPI.mfbFetchTrack(mfbTrackId) as Record<string, unknown>
-      const allTags = ([] as { name: string }[]).concat(
-        ...Object.values((data['tags'] as Record<string, { name: string }[]>) ?? {})
-      )
-      const tags = allTags.map((t) => t.name)
-      const hourTag = (data['tags'] as Record<string, { name: string; slug?: { en?: string } }[]>)?.['Hour']?.[0]
-      const phase = hourTag?.slug?.en ?? null
-      updateClip(clipId, {
-        mfbTrackTitle: (data['title'] as string) ?? undefined,
-        mfbArtist: (data['artist'] as string) ?? undefined,
-        mfbAlbumImageUrl: (data['album'] as Record<string, unknown>)?.['image_url'] as string ?? undefined,
-        mfbTags: tags,
-        mfbBreathworkPhase: phase,
-      })
+      updateClip(clipId, metadataFromTrack(await window.electronAPI.mfbGetTrack(mfbTrackId)))
       setSyncDone(true)
       setTimeout(() => setSyncDone(false), 2000)
     } catch (err) {
@@ -272,7 +245,7 @@ export function PropertiesPanel(): JSX.Element {
 
               {/* Duration */}
               <Section label="Duration">
-                <span className="text-xs tabular-nums text-gray-400">{formatDuration(effectiveDuration)}</span>
+                <span className="text-xs tabular-nums text-gray-400">{formatTenths(effectiveDuration)}</span>
               </Section>
 
               {/* Jump to this file in the Library browser */}
@@ -326,14 +299,14 @@ export function PropertiesPanel(): JSX.Element {
                     <span className="w-1.5 h-1.5 rounded-full bg-teal-500 shrink-0" />
                     <span className="text-[10px] text-gray-500">Intro ends</span>
                     <span className="ml-auto font-mono text-[11px] text-teal-400 tabular-nums">
-                      {libFile?.introEndMs != null ? formatCueMs(libFile.introEndMs) : '—'}
+                      {libFile?.introEndMs != null ? formatTenths(libFile.introEndMs / 1000) : '—'}
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="w-1.5 h-1.5 rounded-full bg-orange-500 shrink-0" />
                     <span className="text-[10px] text-gray-500">Outro starts</span>
                     <span className="ml-auto font-mono text-[11px] text-orange-400 tabular-nums">
-                      {libFile?.outroStartMs != null ? formatCueMs(libFile.outroStartMs) : '—'}
+                      {libFile?.outroStartMs != null ? formatTenths(libFile.outroStartMs / 1000) : '—'}
                     </span>
                   </div>
                 </div>
@@ -406,7 +379,7 @@ export function PropertiesPanel(): JSX.Element {
                             className="flex flex-col text-left px-2 py-1.5 rounded hover:bg-surface-hover transition-colors"
                           >
                             <span className="text-[11px] text-gray-200 truncate">{r.title}</span>
-                            <span className="text-[10px] text-gray-500 truncate">{r.artists[0]?.name} · {r.album.title}</span>
+                            <span className="text-[10px] text-gray-500 truncate">{[r.artists[0]?.name, r.album?.title].filter(Boolean).join(' · ')}</span>
                           </button>
                         ))}
                       </div>
@@ -460,51 +433,24 @@ export function PropertiesPanel(): JSX.Element {
 
       {/* Ask before writing the new cue points back to the Library track */}
       {pendingCueApply && (
-        <div
-          className="flex fixed inset-0 z-[60] justify-center items-center bg-black/60"
-          onClick={() => confirmApplyToTrack(false)}
+        <ConfirmDialog
+          title="Apply cue points to the track?"
+          onClose={() => confirmApplyToTrack(false)}
+          actions={[
+            { label: 'Just this clip', onClick: () => confirmApplyToTrack(false) },
+            { label: 'Apply to track', tone: 'primary', onClick: () => confirmApplyToTrack(true) },
+          ]}
         >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="flex flex-col gap-3 p-5 w-80 rounded-lg border shadow-xl border-surface-border bg-surface-panel"
-          >
-            <span className="text-sm font-medium text-gray-200">Apply cue points to the track?</span>
-            <p className="text-[11px] leading-relaxed text-gray-500">
-              The new cue points have been applied to this clip. Do you also want to save them to
-              <span className="text-gray-300"> “{libFile?.trackTitle || libFile?.fileName || clip?.fileName}” </span>
-              in your Library? This will replace any cue points already set for that track.
-            </p>
-            <div className="flex gap-2 justify-end mt-1">
-              <button
-                type="button"
-                onClick={() => confirmApplyToTrack(false)}
-                className="px-3 py-1.5 text-xs text-gray-400 hover:text-gray-200 transition-colors"
-              >
-                Just this clip
-              </button>
-              <button
-                type="button"
-                onClick={() => confirmApplyToTrack(true)}
-                className="px-3 py-1.5 text-xs rounded border border-accent text-accent hover:bg-accent/10 transition-colors"
-              >
-                Apply to track
-              </button>
-            </div>
-          </div>
-        </div>
+          The new cue points have been applied to this clip. Do you also want to save them to
+          <span className="text-gray-300"> “{libFile?.trackTitle || libFile?.fileName || clip?.fileName}” </span>
+          in your Library? This will replace any cue points already set for that track.
+        </ConfirmDialog>
       )}
 
       {/* MFB login modal */}
       {mfbLoginOpen && (
-        <div
-          className="flex fixed inset-0 z-50 justify-center items-center bg-black/60"
-          onClick={() => setMfbLoginOpen(false)}
-        >
-          <form
-            onSubmit={handleMfbLogin}
-            onClick={(e) => e.stopPropagation()}
-            className="flex flex-col gap-3 p-5 w-72 rounded-lg border shadow-xl border-surface-border bg-surface-panel"
-          >
+        <Dialog onClose={() => setMfbLoginOpen(false)} label="Log in to Music for Breathwork" className="p-5 w-72 rounded-lg">
+          <form onSubmit={handleMfbLogin} className="flex flex-col gap-3">
             <span className="text-sm font-medium text-gray-200">Log in to Music for Breathwork</span>
             <input
               type="email"
@@ -540,7 +486,7 @@ export function PropertiesPanel(): JSX.Element {
               </button>
             </div>
           </form>
-        </div>
+        </Dialog>
       )}
     </>
   )

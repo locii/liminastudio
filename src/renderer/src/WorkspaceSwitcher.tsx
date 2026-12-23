@@ -8,6 +8,7 @@ import { buildSidebarTags } from './library/components/FolderPanel'
 import { isInFolder } from './library/lib/isInFolder'
 
 import type { Workspace } from './workspaceActions'
+import { formatMinutes } from './ui/format'
 type Menu = 'library' | 'playlists' | 'mix' | 'session'
 
 const LABELS: Record<Workspace, string> = {
@@ -34,12 +35,6 @@ function NowPlayingBars(): JSX.Element {
 const TAB = 'flex items-center px-2.5 py-1 text-[10px] font-semibold tracking-widest uppercase rounded transition-colors select-none'
 const TAB_ACTIVE = 'text-accent bg-accent/10'
 const TAB_IDLE = 'text-gray-500 hover:text-gray-200 hover:bg-surface-hover'
-
-function fmtDuration(ms: number): string {
-  const totalMin = Math.round(ms / 60000)
-  if (totalMin < 60) return `${totalMin}m`
-  return `${Math.floor(totalMin / 60)}h ${totalMin % 60}m`
-}
 
 // ── Dropdown building blocks (shared by every tab) ───────────────────────────
 
@@ -248,7 +243,7 @@ export function WorkspaceSwitcher(): JSX.Element {
               <MenuItem
                 key={s.id}
                 title={s.name}
-                sub={`${new Date(s.startedAt).toLocaleDateString()} · ${fmtDuration(s.durationMs)} · ${s.played.length} tracks`}
+                sub={`${new Date(s.startedAt).toLocaleDateString()} · ${formatMinutes(s.durationMs)} · ${s.played.length} tracks`}
                 onClick={() => openRecordedSession(s.id)}
               />
             ))}

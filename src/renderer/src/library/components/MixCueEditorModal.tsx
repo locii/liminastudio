@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
+import { fadeInGain, fadeOutGain } from '../../../../shared/mixGain'
 import { audioFileUrl, getAudioServerBase } from '../lib/audioStreamUrl'
 import { useLibraryStore } from '../store/libraryStore'
 import type { LibraryFile } from '../types'
 import { pickColor } from './WaveformPreview'
-import { useDialog } from '../../useDialog'
+import { formatTenths } from '../../ui/format'
+import { Dialog } from '../../ui/Dialog'
+import { CloseButton } from '../../ui/CloseButton'
 
 interface Props {
   file: LibraryFile
@@ -24,15 +27,8 @@ function timeToX(timeS: number, duration: number, vs: number, ve: number, w: num
 function xToTime(x: number, duration: number, vs: number, ve: number, w: number): number {
   return (vs + (x / w) * (ve - vs)) * duration
 }
-function formatMs(ms: number): string {
-  const s = ms / 1000
-  const m = Math.floor(s / 60)
-  const sec = (s % 60).toFixed(1)
-  return `${m}:${sec.padStart(4, '0')}`
-}
-
 // Power-law fade overlay matching Limina Mix. curve ∈ [-1, 1]: 0=linear, -1=slow/concave, 1=fast/convex.
-// exponent = 4^(-curve); fade-in gain(t) = t^exp, fade-out gain(t) = (1-t)^exp.
+// Gain formula: shared/mixGain.ts.
 function drawFadeShape(
   ctx: CanvasRenderingContext2D,
   lx: number,
@@ -50,14 +46,13 @@ function drawFadeShape(
   if (vlx >= vrx) return
 
   const N = 32
-  const exponent = Math.pow(4, -curve)
   const span = rx - lx
 
   const samples: Array<[number, number]> = []
   for (let i = 0; i <= N; i++) {
     const px = vlx + (vrx - vlx) * (i / N)
     const t = span > 0 ? Math.max(0, Math.min(1, (px - lx) / span)) : (isFadeIn ? 1 : 0)
-    const gain = isFadeIn ? Math.pow(t, exponent) : Math.pow(1 - t, exponent)
+    const gain = isFadeIn ? fadeInGain(t, curve) : fadeOutGain(t, curve)
     samples.push([px, mid * (1 - gain)])
   }
 
@@ -89,7 +84,6 @@ function drawFadeShape(
 }
 
 export function MixCueEditorModal({ file, onSave, onClose }: Props): JSX.Element {
-  const { ref: dialogRef, dialogProps } = useDialog(true, onClose)
   const updateFile = useLibraryStore((s) => s.updateFile)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [canvasW, setCanvasW] = useState(0)
@@ -527,229 +521,227 @@ export function MixCueEditorModal({ file, onSave, onClose }: Props): JSX.Element
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
-      <div className="absolute inset-0 bg-black/70" onClick={onClose} />
-      <div ref={dialogRef} {...dialogProps} aria-labelledby="cue-editor-title" className="relative bg-surface-panel rounded-xl shadow-2xl w-full max-w-4xl flex flex-col overflow-hidden">
+    <Dialog
+      onClose={onClose}
+      labelledBy="cue-editor-title"
+      className="w-full max-w-4xl overflow-hidden rounded-xl"
+      backdropClassName="z-50 items-center p-6 bg-black/70"
+    >
 
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-surface-border shrink-0">
-          <div className="min-w-0">
-            <h2 id="cue-editor-title" className="text-sm font-semibold text-white">Mix Cue Editor</h2>
-            <p className="text-[11px] text-gray-500 mt-0.5 truncate">{file.trackTitle || file.fileName}</p>
+      {/* Header */}
+      <div className="flex items-center justify-between px-6 py-4 border-b border-surface-border shrink-0">
+        <div className="min-w-0">
+          <h2 id="cue-editor-title" className="text-sm font-semibold text-white">Mix Cue Editor</h2>
+          <p className="text-[11px] text-gray-500 mt-0.5 truncate">{file.trackTitle || file.fileName}</p>
+        </div>
+        <CloseButton onClick={onClose} size="w-4 h-4" className="ml-4" />
+      </div>
+
+      {/* Waveform canvas */}
+      <div className="px-6 pt-5 shrink-0">
+        <canvas
+          ref={canvasRef}
+          className="w-full rounded"
+          style={{ height: 160, cursor }}
+          onMouseDown={handleMouseDown}
+          onMouseMove={handleMouseMove}
+          onWheel={handleWheel}
+        />
+        <div className="flex items-center justify-between mt-1.5">
+          <button
+            type="button"
+            onClick={togglePlay}
+            disabled={!serverBase}
+            className={`flex items-center justify-center w-6 h-6 rounded-full border transition-colors disabled:opacity-40 ${
+              playing
+                ? 'border-accent text-accent'
+                : 'border-gray-600 text-gray-500 hover:border-accent hover:text-accent'
+            }`}
+            title={playing ? 'Pause' : 'Play from clip start'}
+          >
+            {playing ? (
+              <svg className="w-2.5 h-2.5" viewBox="0 0 10 10" fill="currentColor">
+                <rect x="1.5" y="1" width="2.5" height="8" rx="0.5" />
+                <rect x="6" y="1" width="2.5" height="8" rx="0.5" />
+              </svg>
+            ) : (
+              <svg className="w-2.5 h-2.5" viewBox="0 0 10 10" fill="currentColor">
+                <path d="M2 1.5l7 3.5-7 3.5V1.5z" />
+              </svg>
+            )}
+          </button>
+          <p className="text-[10px] text-gray-500 select-none">
+            Scroll to zoom · Drag to pan · Drag handles to adjust
+            {loadingPeaks && <span className="ml-2 text-gray-500">Loading waveform…</span>}
+          </p>
+          <div className="w-6" />
+        </div>
+      </div>
+
+      {/* Fade cue controls */}
+      <div className="grid grid-cols-2 gap-5 px-6 pt-5">
+
+        {/* ── Intro / Fade-in ── */}
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-teal-500 shrink-0" />
+            <span className="text-[10px] text-gray-400 uppercase tracking-wider">Intro ends</span>
+            {introEnd != null && (
+              <span className="ml-auto font-mono text-[11px] text-teal-400">{formatTenths(introEnd / 1000)}</span>
+            )}
           </div>
-          <button onClick={onClose} aria-label="Close" title="Close" className="text-gray-500 hover:text-white transition-colors ml-4 shrink-0">
-            <svg className="w-4 h-4" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-              <path d="M2 2l8 8M10 2l-8 8" />
-            </svg>
+
+          {introEnd == null ? (
+            <button onClick={placeIntroHandle}
+              className="w-full py-1.5 text-[11px] rounded border border-teal-500/30 bg-teal-500/8 text-teal-400 hover:bg-teal-500/15 transition-colors">
+              + Place intro cue
+            </button>
+          ) : (
+            <div className="flex gap-1.5">
+              <input type="number" value={(introEnd / 1000).toFixed(1)} step="0.5" min="0"
+                onChange={(e) => { const v = parseFloat(e.target.value); if (!isNaN(v)) setIntroEnd(Math.round(v * 1000)) }}
+                className={numInput} />
+              <button onClick={() => setIntroEnd(null)}
+                className="px-2.5 text-[10px] text-gray-500 hover:text-red-400 border border-surface-border rounded transition-colors shrink-0">
+                Clear
+              </button>
+            </div>
+          )}
+
+          {introEnd != null && (
+            <p className="text-[10px] text-gray-500 mt-0.5">
+              Curve: <span className="text-teal-500">{curveLabel(fadeInCurve)}</span>
+              <span className="text-gray-600 ml-1">— drag the circle on the waveform</span>
+            </p>
+          )}
+        </div>
+
+        {/* ── Outro / Fade-out ── */}
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-orange-500 shrink-0" />
+            <span className="text-[10px] text-gray-400 uppercase tracking-wider">Outro starts</span>
+            {outroStart != null && (
+              <span className="ml-auto font-mono text-[11px] text-orange-400">{formatTenths(outroStart / 1000)}</span>
+            )}
+          </div>
+
+          {outroStart == null ? (
+            <button onClick={placeOutroHandle}
+              className="w-full py-1.5 text-[11px] rounded border border-orange-500/30 bg-orange-500/8 text-orange-400 hover:bg-orange-500/15 transition-colors">
+              + Place outro cue
+            </button>
+          ) : (
+            <div className="flex gap-1.5">
+              <input type="number" value={(outroStart / 1000).toFixed(1)} step="0.5" min="0"
+                onChange={(e) => { const v = parseFloat(e.target.value); if (!isNaN(v)) setOutroStart(Math.round(v * 1000)) }}
+                className={numInput} />
+              <button onClick={() => setOutroStart(null)}
+                className="px-2.5 text-[10px] text-gray-500 hover:text-red-400 border border-surface-border rounded transition-colors shrink-0">
+                Clear
+              </button>
+            </div>
+          )}
+
+          {outroStart != null && (
+            <p className="text-[10px] text-gray-500 mt-0.5">
+              Curve: <span className="text-orange-500">{curveLabel(fadeOutCurve)}</span>
+              <span className="text-gray-600 ml-1">— drag the circle on the waveform</span>
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Clip trim controls */}
+      <div className="grid grid-cols-2 gap-5 px-6 pt-3 pb-2">
+
+        {/* ── Clip Start ── */}
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-blue-400 shrink-0" />
+            <span className="text-[10px] text-gray-400 uppercase tracking-wider">Clip start</span>
+            {clipStart != null && (
+              <span className="ml-auto font-mono text-[11px] text-blue-400">{formatTenths(clipStart / 1000)}</span>
+            )}
+          </div>
+
+          {clipStart == null ? (
+            <button onClick={() => setClipStart(0)}
+              className="w-full py-1.5 text-[11px] rounded border border-blue-400/30 bg-blue-400/8 text-blue-400 hover:bg-blue-400/15 transition-colors">
+              + Set clip start
+            </button>
+          ) : (
+            <div className="flex gap-1.5">
+              <input type="number" value={(clipStart / 1000).toFixed(1)} step="0.5" min="0"
+                onChange={(e) => { const v = parseFloat(e.target.value); if (!isNaN(v)) setClipStart(Math.round(v * 1000)) }}
+                className={numInput} />
+              <button onClick={() => setClipStart(null)}
+                className="px-2.5 text-[10px] text-gray-500 hover:text-red-400 border border-surface-border rounded transition-colors shrink-0">
+                Clear
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* ── Clip End ── */}
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-violet-400 shrink-0" />
+            <span className="text-[10px] text-gray-400 uppercase tracking-wider">Clip end</span>
+            {clipEnd != null && (
+              <span className="ml-auto font-mono text-[11px] text-violet-400">{formatTenths(clipEnd / 1000)}</span>
+            )}
+          </div>
+
+          {clipEnd == null ? (
+            <button onClick={() => setClipEnd(Math.round(duration * 1000))}
+              className="w-full py-1.5 text-[11px] rounded border border-violet-400/30 bg-violet-400/8 text-violet-400 hover:bg-violet-400/15 transition-colors">
+              + Set clip end
+            </button>
+          ) : (
+            <div className="flex gap-1.5">
+              <input type="number" value={(clipEnd / 1000).toFixed(1)} step="0.5" min="0"
+                onChange={(e) => { const v = parseFloat(e.target.value); if (!isNaN(v)) setClipEnd(Math.round(v * 1000)) }}
+                className={numInput} />
+              <button onClick={() => setClipEnd(null)}
+                className="px-2.5 text-[10px] text-gray-500 hover:text-red-400 border border-surface-border rounded transition-colors shrink-0">
+                Clear
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Footer */}
+      <div className="flex items-center justify-between px-6 py-4 mt-1 border-t border-surface-border shrink-0">
+        <div className="flex items-center gap-4 text-[10px] text-gray-500">
+          <span className="flex items-center gap-1.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-blue-400 inline-block" />Clip
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-teal-500 inline-block" />Fade-in
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-orange-500 inline-block" />Fade-out
+          </span>
+        </div>
+        <div className="flex gap-2">
+          <button onClick={onClose}
+            className="px-3 py-1.5 text-[11px] text-gray-400 hover:text-white border border-surface-border rounded transition-colors">
+            Cancel
+          </button>
+          <button
+            onClick={() => {
+              onSave({ introEndMs: introEnd, outroStartMs: outroStart, fadeInCurve, fadeOutCurve, clipStartMs: clipStart, clipEndMs: clipEnd })
+              onClose()
+            }}
+            className="px-4 py-1.5 text-[11px] text-white bg-accent rounded hover:bg-accent/80 transition-colors"
+          >
+            Save cue points
           </button>
         </div>
-
-        {/* Waveform canvas */}
-        <div className="px-6 pt-5 shrink-0">
-          <canvas
-            ref={canvasRef}
-            className="w-full rounded"
-            style={{ height: 160, cursor }}
-            onMouseDown={handleMouseDown}
-            onMouseMove={handleMouseMove}
-            onWheel={handleWheel}
-          />
-          <div className="flex items-center justify-between mt-1.5">
-            <button
-              type="button"
-              onClick={togglePlay}
-              disabled={!serverBase}
-              className={`flex items-center justify-center w-6 h-6 rounded-full border transition-colors disabled:opacity-40 ${
-                playing
-                  ? 'border-accent text-accent'
-                  : 'border-gray-600 text-gray-500 hover:border-accent hover:text-accent'
-              }`}
-              title={playing ? 'Pause' : 'Play from clip start'}
-            >
-              {playing ? (
-                <svg className="w-2.5 h-2.5" viewBox="0 0 10 10" fill="currentColor">
-                  <rect x="1.5" y="1" width="2.5" height="8" rx="0.5" />
-                  <rect x="6" y="1" width="2.5" height="8" rx="0.5" />
-                </svg>
-              ) : (
-                <svg className="w-2.5 h-2.5" viewBox="0 0 10 10" fill="currentColor">
-                  <path d="M2 1.5l7 3.5-7 3.5V1.5z" />
-                </svg>
-              )}
-            </button>
-            <p className="text-[10px] text-gray-500 select-none">
-              Scroll to zoom · Drag to pan · Drag handles to adjust
-              {loadingPeaks && <span className="ml-2 text-gray-500">Loading waveform…</span>}
-            </p>
-            <div className="w-6" />
-          </div>
-        </div>
-
-        {/* Fade cue controls */}
-        <div className="grid grid-cols-2 gap-5 px-6 pt-5">
-
-          {/* ── Intro / Fade-in ── */}
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-teal-500 shrink-0" />
-              <span className="text-[10px] text-gray-400 uppercase tracking-wider">Intro ends</span>
-              {introEnd != null && (
-                <span className="ml-auto font-mono text-[11px] text-teal-400">{formatMs(introEnd)}</span>
-              )}
-            </div>
-
-            {introEnd == null ? (
-              <button onClick={placeIntroHandle}
-                className="w-full py-1.5 text-[11px] rounded border border-teal-500/30 bg-teal-500/8 text-teal-400 hover:bg-teal-500/15 transition-colors">
-                + Place intro cue
-              </button>
-            ) : (
-              <div className="flex gap-1.5">
-                <input type="number" value={(introEnd / 1000).toFixed(1)} step="0.5" min="0"
-                  onChange={(e) => { const v = parseFloat(e.target.value); if (!isNaN(v)) setIntroEnd(Math.round(v * 1000)) }}
-                  className={numInput} />
-                <button onClick={() => setIntroEnd(null)}
-                  className="px-2.5 text-[10px] text-gray-500 hover:text-red-400 border border-surface-border rounded transition-colors shrink-0">
-                  Clear
-                </button>
-              </div>
-            )}
-
-            {introEnd != null && (
-              <p className="text-[10px] text-gray-500 mt-0.5">
-                Curve: <span className="text-teal-500">{curveLabel(fadeInCurve)}</span>
-                <span className="text-gray-600 ml-1">— drag the circle on the waveform</span>
-              </p>
-            )}
-          </div>
-
-          {/* ── Outro / Fade-out ── */}
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-orange-500 shrink-0" />
-              <span className="text-[10px] text-gray-400 uppercase tracking-wider">Outro starts</span>
-              {outroStart != null && (
-                <span className="ml-auto font-mono text-[11px] text-orange-400">{formatMs(outroStart)}</span>
-              )}
-            </div>
-
-            {outroStart == null ? (
-              <button onClick={placeOutroHandle}
-                className="w-full py-1.5 text-[11px] rounded border border-orange-500/30 bg-orange-500/8 text-orange-400 hover:bg-orange-500/15 transition-colors">
-                + Place outro cue
-              </button>
-            ) : (
-              <div className="flex gap-1.5">
-                <input type="number" value={(outroStart / 1000).toFixed(1)} step="0.5" min="0"
-                  onChange={(e) => { const v = parseFloat(e.target.value); if (!isNaN(v)) setOutroStart(Math.round(v * 1000)) }}
-                  className={numInput} />
-                <button onClick={() => setOutroStart(null)}
-                  className="px-2.5 text-[10px] text-gray-500 hover:text-red-400 border border-surface-border rounded transition-colors shrink-0">
-                  Clear
-                </button>
-              </div>
-            )}
-
-            {outroStart != null && (
-              <p className="text-[10px] text-gray-500 mt-0.5">
-                Curve: <span className="text-orange-500">{curveLabel(fadeOutCurve)}</span>
-                <span className="text-gray-600 ml-1">— drag the circle on the waveform</span>
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* Clip trim controls */}
-        <div className="grid grid-cols-2 gap-5 px-6 pt-3 pb-2">
-
-          {/* ── Clip Start ── */}
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-blue-400 shrink-0" />
-              <span className="text-[10px] text-gray-400 uppercase tracking-wider">Clip start</span>
-              {clipStart != null && (
-                <span className="ml-auto font-mono text-[11px] text-blue-400">{formatMs(clipStart)}</span>
-              )}
-            </div>
-
-            {clipStart == null ? (
-              <button onClick={() => setClipStart(0)}
-                className="w-full py-1.5 text-[11px] rounded border border-blue-400/30 bg-blue-400/8 text-blue-400 hover:bg-blue-400/15 transition-colors">
-                + Set clip start
-              </button>
-            ) : (
-              <div className="flex gap-1.5">
-                <input type="number" value={(clipStart / 1000).toFixed(1)} step="0.5" min="0"
-                  onChange={(e) => { const v = parseFloat(e.target.value); if (!isNaN(v)) setClipStart(Math.round(v * 1000)) }}
-                  className={numInput} />
-                <button onClick={() => setClipStart(null)}
-                  className="px-2.5 text-[10px] text-gray-500 hover:text-red-400 border border-surface-border rounded transition-colors shrink-0">
-                  Clear
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* ── Clip End ── */}
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-violet-400 shrink-0" />
-              <span className="text-[10px] text-gray-400 uppercase tracking-wider">Clip end</span>
-              {clipEnd != null && (
-                <span className="ml-auto font-mono text-[11px] text-violet-400">{formatMs(clipEnd)}</span>
-              )}
-            </div>
-
-            {clipEnd == null ? (
-              <button onClick={() => setClipEnd(Math.round(duration * 1000))}
-                className="w-full py-1.5 text-[11px] rounded border border-violet-400/30 bg-violet-400/8 text-violet-400 hover:bg-violet-400/15 transition-colors">
-                + Set clip end
-              </button>
-            ) : (
-              <div className="flex gap-1.5">
-                <input type="number" value={(clipEnd / 1000).toFixed(1)} step="0.5" min="0"
-                  onChange={(e) => { const v = parseFloat(e.target.value); if (!isNaN(v)) setClipEnd(Math.round(v * 1000)) }}
-                  className={numInput} />
-                <button onClick={() => setClipEnd(null)}
-                  className="px-2.5 text-[10px] text-gray-500 hover:text-red-400 border border-surface-border rounded transition-colors shrink-0">
-                  Clear
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Footer */}
-        <div className="flex items-center justify-between px-6 py-4 mt-1 border-t border-surface-border shrink-0">
-          <div className="flex items-center gap-4 text-[10px] text-gray-500">
-            <span className="flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-blue-400 inline-block" />Clip
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-teal-500 inline-block" />Fade-in
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-orange-500 inline-block" />Fade-out
-            </span>
-          </div>
-          <div className="flex gap-2">
-            <button onClick={onClose}
-              className="px-3 py-1.5 text-[11px] text-gray-400 hover:text-white border border-surface-border rounded transition-colors">
-              Cancel
-            </button>
-            <button
-              onClick={() => {
-                onSave({ introEndMs: introEnd, outroStartMs: outroStart, fadeInCurve, fadeOutCurve, clipStartMs: clipStart, clipEndMs: clipEnd })
-                onClose()
-              }}
-              className="px-4 py-1.5 text-[11px] text-white bg-accent rounded hover:bg-accent/80 transition-colors"
-            >
-              Save cue points
-            </button>
-          </div>
-        </div>
-
       </div>
-    </div>
+
+    </Dialog>
   )
 }

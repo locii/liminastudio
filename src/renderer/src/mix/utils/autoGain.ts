@@ -29,13 +29,6 @@ export async function autoGainFor(filePath: string): Promise<number | null> {
   }
 }
 
-/** Measure a clip's file and set its volume (fire-and-forget). */
-export function applyAutoGain(clipId: string, filePath: string): void {
-  void autoGainFor(filePath).then((volume) => {
-    if (volume != null) useSessionStore.getState().updateClip(clipId, { volume })
-  })
-}
-
 /**
  * Re-level every clip in the session to TARGET_LUFS — for sessions built
  * before loudness matching (or after manual tweaks). One undo step.

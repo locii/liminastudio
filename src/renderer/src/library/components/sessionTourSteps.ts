@@ -1,4 +1,4 @@
-import type { TourStep } from './GuidedTour'
+import type { TourStep } from '../../ui/GuidedTour'
 
 /** Guided-tour steps for Session Mode (the MixPanel). Targets are `data-tour`
  *  attributes on MixPanel elements. */

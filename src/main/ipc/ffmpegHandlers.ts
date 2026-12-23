@@ -1,12 +1,15 @@
-import { ipcMain, BrowserWindow, dialog } from 'electron'
-import { spawn } from 'child_process'
+import { app, ipcMain, BrowserWindow, dialog } from 'electron'
 import type { ChildProcess } from 'child_process'
-import { promises as fs } from 'fs'
-import { basename, join } from 'path'
+import { promises as fs, rmSync } from 'fs'
+import { basename, dirname, join } from 'path'
 import { tmpdir } from 'os'
-import ffmpegPath from 'ffmpeg-static'
+import { spawnFfmpeg } from '../ffmpeg'
+import { parseFile } from 'music-metadata'
+import { audibleTracks } from '../../shared/mixGain'
+import { buildMixFilter, MIX_OUTPUT } from '../exportFilter'
+import type { FilterClip } from '../exportFilter'
 
-let activeExport: { proc: ChildProcess; outputPath: string; cancelled: boolean } | null = null
+let activeExport: { proc: ChildProcess; partialPath: string; cancelled: boolean } | null = null
 
 const CLIP_NUMERIC_FIELDS = [
   'startTime', 'duration', 'trimStart', 'trimEnd', 'fadeIn', 'fadeOut',
@@ -23,6 +26,13 @@ function sanitizeClip(clip: ClipExport): ClipExport {
     if (!Number.isFinite(v)) throw new Error(`Clip "${basename(String(clip.filePath))}" has an invalid ${k}.`)
     out[k] = v
   }
+  out.automation = (Array.isArray(clip.automation) ? clip.automation : []).map((p) => {
+    const point = { time: Number(p.time), value: Number(p.value) }
+    if (!Number.isFinite(point.time) || !Number.isFinite(point.value)) {
+      throw new Error(`Clip "${basename(String(clip.filePath))}" has invalid volume automation.`)
+    }
+    return point
+  })
   return out
 }
 
@@ -35,21 +45,10 @@ function friendlyExportError(stderr: string): string {
   return 'Export failed while rendering the mix. Try again, or check that every clip plays.'
 }
 
-interface ClipExport {
+interface ClipExport extends FilterClip {
   id: string
   trackId: string
   filePath: string
-  startTime: number
-  duration: number
-  trimStart: number
-  trimEnd: number
-  fadeIn: number
-  fadeOut: number
-  fadeInCurve: number
-  fadeOutCurve: number
-  crossfadeIn: number
-  crossfadeOut: number
-  volume: number
 }
 
 interface TrackExport {
@@ -149,8 +148,6 @@ export function registerFfmpegHandlers(getMainWindow: () => BrowserWindow | null
 
   ipcMain.handle('export:mix', async (_, config: ExportConfig): Promise<string> => {
     const win = getMainWindow()
-    const bin = (ffmpegPath as string).replace('app.asar', 'app.asar.unpacked')
-    if (!bin) throw new Error('ffmpeg binary not found')
 
     config = { ...config, clips: config.clips.map(sanitizeClip) }
 
@@ -161,16 +158,8 @@ export function registerFfmpegHandlers(getMainWindow: () => BrowserWindow | null
       }
     }
 
-    const trackMap = new Map(config.tracks.map((t) => [t.id, t]))
-    const hasSolo = config.tracks.some((t) => t.solo)
-
-    const included = config.clips.filter((clip) => {
-      const track = trackMap.get(clip.trackId)
-      if (!track) return false
-      if (track.muted) return false
-      if (hasSolo && !track.solo) return false
-      return true
-    })
+    const audible = new Map(audibleTracks(config.tracks).map((t) => [t.id, t]))
+    const included = config.clips.filter((clip) => audible.has(clip.trackId))
 
     if (included.length === 0) throw new Error('No clips to export (all tracks muted?)')
 
@@ -179,171 +168,137 @@ export function registerFfmpegHandlers(getMainWindow: () => BrowserWindow | null
     )
 
     const chapters = sanitizeChapters(config.chapters, totalDuration)
-    let metadataPath: string | undefined
-    if (config.format === 'mp3' && chapters.length > 0) {
-      metadataPath = join(tmpdir(), `limina-chapters-${Date.now()}.txt`)
-      await fs.writeFile(metadataPath, ffmetadata(chapters), 'utf-8')
+
+    // Render next to the destination and move into place only when finished, so a
+    // failed or cancelled export never leaves half a file or loses an older one.
+    const partialPath = join(dirname(config.outputPath), `.limina-export-${Date.now()}.${config.format}`)
+    const workDir = await fs.mkdtemp(join(tmpdir(), 'limina-export-'))
+    try {
+      const filterPath = join(workDir, 'filter.txt')
+      const monoFiles = await findMonoFiles(included.map((c) => c.filePath))
+      await fs.writeFile(filterPath, buildMixFilter(included.map((clip) => ({
+        clip,
+        trackVolume: audible.get(clip.trackId)?.volume ?? 1,
+        mono: monoFiles.has(clip.filePath),
+      }))), 'utf-8')
+
+      let metadataPath: string | undefined
+      if (config.format === 'mp3' && chapters.length > 0) {
+        metadataPath = join(workDir, 'chapters.txt')
+        await fs.writeFile(metadataPath, ffmetadata(chapters), 'utf-8')
+      }
+
+      const args = buildFfmpegArgs({
+        config, clips: included, totalDuration, filterPath, metadataPath, outputPath: partialPath,
+      })
+      await runExport(args, partialPath, totalDuration, (pct) => win?.webContents.send('export:progress', pct))
+      await fs.rename(partialPath, config.outputPath).catch((e) => { throw new Error(friendlyExportError(String(e))) })
+    } catch (e) {
+      await fs.rm(partialPath, { force: true }).catch(() => {})
+      throw e
+    } finally {
+      await fs.rm(workDir, { recursive: true, force: true }).catch(() => {})
     }
 
-    const { args } = buildFfmpegArgs(included, trackMap, config, totalDuration, metadataPath)
+    win?.webContents.send('export:progress', 1)
+    if (config.writeCueSheet && chapters.length > 0) {
+      const cuePath = config.outputPath.replace(/\.[^.\\/]+$/, '') + '.cue'
+      await fs.writeFile(cuePath, cueSheet(chapters, config.outputPath, config.format), 'utf-8')
+        .catch((e) => console.error('[export] cue sheet failed', e))
+    }
+    return config.outputPath
+  })
 
-    console.log('[export] ffmpeg filter_complex:', args[args.indexOf('-filter_complex') + 1])
+  // Quitting mid-export: ffmpeg would outlive the app and leave its partial file.
+  app.on('will-quit', () => {
+    if (!activeExport) return
+    activeExport.proc.kill('SIGKILL')
+    rmSync(activeExport.partialPath, { force: true })
+  })
+}
 
-    return new Promise<string>((resolve, reject) => {
-      const proc = spawn(bin, args)
-      const job = { proc, outputPath: config.outputPath, cancelled: false }
-      activeExport = job
-      let stderr = ''
+/** Which of these files have a single channel. Unreadable ones count as stereo. */
+async function findMonoFiles(paths: string[]): Promise<Set<string>> {
+  const mono = new Set<string>()
+  for (const path of new Set(paths)) {
+    try {
+      const { format } = await parseFile(path, { skipCovers: true, duration: false })
+      if (format.numberOfChannels === 1) mono.add(path)
+    } catch { /* ffmpeg reports the file properly if it can't be read */ }
+  }
+  return mono
+}
 
-      proc.stderr.on('data', (chunk: Buffer) => {
-        const text = chunk.toString()
-        stderr += text
-        // Parse time= lines for progress
-        const m = text.match(/time=(\d+):(\d+):(\d+\.\d+)/)
-        if (m) {
-          const secs = parseInt(m[1]) * 3600 + parseInt(m[2]) * 60 + parseFloat(m[3])
-          const pct = totalDuration > 0 ? Math.min(1, secs / totalDuration) : 0
-          win?.webContents.send('export:progress', pct)
-        }
-      })
+/** Run ffmpeg to completion, reporting progress as 0–1. */
+function runExport(
+  args: string[],
+  partialPath: string,
+  totalDuration: number,
+  onProgress: (pct: number) => void,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const proc = spawnFfmpeg(args)
+    const job = { proc, partialPath, cancelled: false }
+    activeExport = job
+    let stderr = ''
 
-      proc.on('error', reject)
-
-      proc.on('close', (code) => {
-        if (activeExport === job) activeExport = null
-        if (metadataPath) fs.unlink(metadataPath).catch(() => {})
-        if (job.cancelled) {
-          fs.unlink(config.outputPath).catch(() => {})
-          reject(new Error('EXPORT_CANCELLED'))
-          return
-        }
-        if (code !== 0) {
-          console.error(`[export] ffmpeg failed (code ${code}):\n${stderr.slice(-2000)}`)
-          reject(new Error(friendlyExportError(stderr)))
-          return
-        }
-        win?.webContents.send('export:progress', 1)
-        if (config.writeCueSheet && chapters.length > 0) {
-          const cuePath = config.outputPath.replace(/\.[^.\\/]+$/, '') + '.cue'
-          fs.writeFile(cuePath, cueSheet(chapters, config.outputPath, config.format), 'utf-8')
-            .catch((e) => console.error('[export] cue sheet failed', e))
-        }
-        resolve(config.outputPath)
-      })
+    proc.stderr.on('data', (chunk: Buffer) => {
+      const text = chunk.toString()
+      stderr = (stderr + text).slice(-20_000)
+      const m = text.match(/time=(\d+):(\d+):(\d+\.\d+)/)
+      if (m && totalDuration > 0) {
+        const secs = parseInt(m[1]) * 3600 + parseInt(m[2]) * 60 + parseFloat(m[3])
+        onProgress(Math.min(1, secs / totalDuration))
+      }
+    })
+    proc.on('error', (err) => {
+      if (activeExport === job) activeExport = null
+      reject(err)
+    })
+    proc.on('close', (code) => {
+      if (activeExport === job) activeExport = null
+      if (job.cancelled) { reject(new Error('EXPORT_CANCELLED')); return }
+      if (code !== 0) {
+        console.error(`[export] ffmpeg failed (code ${code}):\n${stderr.slice(-2000)}`)
+        reject(new Error(friendlyExportError(stderr)))
+        return
+      }
+      resolve()
     })
   })
 }
 
-function buildFfmpegArgs(
-  clips: ClipExport[],
-  trackMap: Map<string, TrackExport>,
-  config: ExportConfig,
-  totalDuration: number,
-  metadataPath?: string,
-): { args: string[] } {
-  const inputs: string[] = []
-  const filterParts: string[] = []
-  const labels: string[] = []
-
-  clips.forEach((clip, i) => {
-    const track = trackMap.get(clip.trackId)!
-    const vol = track.volume * clip.volume
-    const eff = clip.duration - clip.trimStart - clip.trimEnd
-    const delayMs = Math.round(clip.startTime * 1000)
-
-    inputs.push('-i', clip.filePath)
-
-    let chain = `[${i}:a]`
-
-    const fadeIn = Math.max(clip.fadeIn, clip.crossfadeIn ?? 0)
-    const fadeOut = Math.max(clip.fadeOut, clip.crossfadeOut ?? 0)
-
-    // Trim to effective region, delay to timeline position, then apply
-    // per-clip gain + fade curves using the same power-law formula as playback.
-    chain += `atrim=start=${clip.trimStart}:end=${clip.duration - clip.trimEnd},`
-    chain += `asetpts=PTS-STARTPTS,`
-    chain += `adelay=${delayMs}:all=1,`
-    chain += buildVolumeExpr(vol, clip.startTime, fadeIn, clip.fadeInCurve ?? 0.5, fadeOut, clip.fadeOutCurve ?? 0.5, eff)
-    chain += `,apad`
-    const label = `a${i}`
-    chain += `[${label}]`
-    filterParts.push(chain)
-    labels.push(`[${label}]`)
-  })
-
-  const mixLabel = 'mixed'
-  const outLabel = 'out'
-  // Apply -3 dB (1/√2) before the limiter: equal-power crossfades of two clips
-  // sum to exactly +3 dB at the midpoint, so this neutralises that headroom hit.
-  // The alimiter then only needs to catch genuinely unusual peaks.
-  if (labels.length === 1) {
-    filterParts.push(`${labels[0]}alimiter=limit=0.891:level=0:attack=1:release=50[${outLabel}]`)
-  } else {
-    filterParts.push(`${labels.join('')}amix=inputs=${labels.length}:normalize=0[${mixLabel}]`)
-    filterParts.push(`[${mixLabel}]alimiter=limit=0.891:level=0:attack=1:release=50[${outLabel}]`)
-  }
-
-  const filterComplex = filterParts.join(';')
-
-  // Output codec
-  const codecArgs: string[] =
-    config.format === 'wav'
-      ? ['-c:a', 'pcm_s24le']
-      : ['-c:a', 'libmp3lame', '-b:a', `${config.bitrate ?? 320}k`]
+function buildFfmpegArgs(opts: {
+  config: ExportConfig
+  clips: ClipExport[]
+  totalDuration: number
+  filterPath: string
+  metadataPath?: string
+  outputPath: string
+}): string[] {
+  const { config, clips, metadataPath } = opts
+  const codecArgs = config.format === 'wav'
+    ? ['-c:a', 'pcm_s24le']
+    : ['-c:a', 'libmp3lame', '-b:a', `${config.bitrate ?? 320}k`]
 
   // Chapter metadata is one extra input after the clips; map only its chapters.
   const metaInput = metadataPath ? ['-f', 'ffmetadata', '-i', metadataPath] : []
   const metaMap = metadataPath
     ? ['-map_metadata', String(clips.length), '-map_chapters', String(clips.length), '-id3v2_version', '3']
     : []
-  const args = [
-    ...inputs,
+  return [
+    ...clips.flatMap((c) => ['-i', c.filePath]),
     ...metaInput,
-    '-filter_complex', filterComplex,
-    '-map', `[${outLabel}]`,
+    // A file, not an argument: volume automation can outgrow Windows' limit on
+    // command length.
+    '-filter_complex_script', opts.filterPath,
+    '-map', `[${MIX_OUTPUT}]`,
     ...metaMap,
     '-ar', String(config.sampleRate),
     '-ac', '2',
-    '-t', totalDuration.toFixed(3),
+    '-t', opts.totalDuration.toFixed(3),
     ...codecArgs,
-    '-y',             // overwrite output
-    config.outputPath,
+    '-y',
+    opts.outputPath,
   ]
-
-  return { args }
-}
-
-// Builds a ffmpeg volume filter expression that replicates the playback engine's
-// power-law fade curve: gain = t^(4^-curveParam).
-// Single-quoted so ffmpeg parses commas inside the if() calls correctly.
-function buildVolumeExpr(
-  vol: number,
-  clipStart: number,
-  fadeIn: number,
-  fadeInCurve: number,
-  fadeOut: number,
-  fadeOutCurve: number,
-  eff: number
-): string {
-  const v = vol.toFixed(4)
-  const expIn = Math.pow(4, -fadeInCurve).toFixed(4)
-  const expOut = Math.pow(4, -fadeOutCurve).toFixed(4)
-  const cs = clipStart.toFixed(3)
-  const fie = (clipStart + fadeIn).toFixed(3)
-  const fid = fadeIn.toFixed(3)
-  const fos = (clipStart + eff - fadeOut).toFixed(3)
-  const fod = fadeOut.toFixed(3)
-
-  let expr: string
-  if (fadeIn > 0 && fadeOut > 0) {
-    expr = `${v}*if(lt(t,${cs}),0,if(lt(t,${fie}),pow((t-${cs})/${fid},${expIn}),if(gt(t,${fos}),pow(max(0,1-(t-${fos})/${fod}),${expOut}),1)))`
-  } else if (fadeIn > 0) {
-    expr = `${v}*if(lt(t,${cs}),0,if(lt(t,${fie}),pow((t-${cs})/${fid},${expIn}),1))`
-  } else if (fadeOut > 0) {
-    expr = `${v}*if(gt(t,${fos}),pow(max(0,1-(t-${fos})/${fod}),${expOut}),if(lt(t,${cs}),0,1))`
-  } else {
-    return `volume=${v}`
-  }
-
-  return `volume='${expr}':eval=frame`
 }

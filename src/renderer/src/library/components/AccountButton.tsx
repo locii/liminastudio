@@ -2,6 +2,8 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { useLibraryStore } from '../store/libraryStore'
 import { useUpdaterStore } from '../../updaterStore'
 import { useUIStore } from '../../uiStore'
+import { Dialog } from '../../ui/Dialog'
+import { CloseButton } from '../../ui/CloseButton'
 
 export function AccountButton({ menuItems, pendingCount = 0, onApplyPending }: {
   menuItems?: React.ReactNode
@@ -280,124 +282,120 @@ export function AccountButton({ menuItems, pendingCount = 0, onApplyPending }: {
       </div>
 
       {showModal && (
-        <div className="flex fixed inset-0 z-50 justify-center items-center bg-black/70 backdrop-blur-sm">
-          <div className="flex w-[640px] max-w-[90vw] rounded-xl border shadow-2xl border-surface-border bg-surface-panel overflow-hidden">
+        <Dialog
+          onClose={closeModal}
+          closeOnBackdrop={false}
+          label="Sign in"
+          className="w-[640px] max-w-[90vw] !flex-row rounded-xl overflow-hidden"
+          backdropClassName="z-50 items-center bg-black/70 backdrop-blur-sm"
+        >
 
-            {/* Left — benefits panel */}
-            <div className="flex flex-col gap-5 p-8 w-60 shrink-0 bg-surface-base border-r border-surface-border">
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] uppercase tracking-widest text-gray-500">Unlock with</span>
-                <span className="text-[14px] font-semibold text-gray-300 leading-snug">Music for Breathwork</span>
-              </div>
-              <div className="flex flex-col gap-4 mt-1">
-                {[
-                  { icon: '◎', label: 'Catalogue matching' },
-                  { icon: '◈', label: 'Phase tags & colour coding' },
-                  { icon: '◇', label: 'Audio features & intensity scores' },
-                  { icon: '◉', label: 'Playlist sync' },
-                ].map((b) => (
-                  <div key={b.label} className="flex items-start gap-2.5">
-                    <span className="text-accent text-[13px] mt-px shrink-0">{b.icon}</span>
-                    <span className="text-[12px] text-gray-500 leading-snug">{b.label}</span>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-auto pt-5 border-t border-surface-border">
-                <span className="text-[11px] text-gray-500 leading-snug block">No account?</span>
-                <button
-                  type="button"
-                  onClick={() => window.open('https://musicforbreathwork.com', '_blank')}
-                  className="text-[11px] text-accent hover:text-accent/80 transition-colors underline underline-offset-2 mt-1"
-                >
-                  musicforbreathwork.com ↗
-                </button>
-              </div>
+          {/* Left — benefits panel */}
+          <div className="flex flex-col gap-5 p-8 w-60 shrink-0 bg-surface-base border-r border-surface-border">
+            <div className="flex flex-col gap-1">
+              <span className="text-[11px] uppercase tracking-widest text-gray-500">Unlock with</span>
+              <span className="text-[14px] font-semibold text-gray-300 leading-snug">Music for Breathwork</span>
             </div>
-
-            {/* Right — form */}
-            <div className="flex flex-col flex-1 p-8 gap-6">
-              <div className="flex justify-between items-start">
-                <div className="flex flex-col gap-1">
-                  <span className="text-[16px] font-semibold text-gray-100">Sign in <span className="text-[11px] font-normal text-gray-500">· optional</span></span>
-                  <span className="text-[11px] text-gray-500">Connect your Music for Breathwork account</span>
+            <div className="flex flex-col gap-4 mt-1">
+              {[
+                { icon: '◎', label: 'Catalogue matching' },
+                { icon: '◈', label: 'Phase tags & colour coding' },
+                { icon: '◇', label: 'Audio features & intensity scores' },
+                { icon: '◉', label: 'Playlist sync' },
+              ].map((b) => (
+                <div key={b.label} className="flex items-start gap-2.5">
+                  <span className="text-accent text-[13px] mt-px shrink-0">{b.icon}</span>
+                  <span className="text-[12px] text-gray-500 leading-snug">{b.label}</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={closeModal}
-                  className="text-gray-500 transition-colors hover:text-gray-400 mt-0.5"
-                >
-                  <svg className="w-4 h-4" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-                    <path d="M2 2l8 8M10 2l-8 8" />
-                  </svg>
-                </button>
-              </div>
+              ))}
+            </div>
+            <div className="mt-auto pt-5 border-t border-surface-border">
+              <span className="text-[11px] text-gray-500 leading-snug block">No account?</span>
+              <button
+                type="button"
+                onClick={() => window.open('https://musicforbreathwork.com', '_blank')}
+                className="text-[11px] text-accent hover:text-accent/80 transition-colors underline underline-offset-2 mt-1"
+              >
+                musicforbreathwork.com ↗
+              </button>
+            </div>
+          </div>
 
-              <div className="flex flex-col gap-4">
-                <button
-                  type="button"
-                  onClick={handleConnect}
-                  disabled={loading}
-                  className="flex items-center justify-center gap-2 h-11 text-[13px] font-medium text-white bg-accent hover:bg-accent/80 rounded transition-colors disabled:opacity-60"
-                >
-                  {loading ? (
-                    <>
-                      <svg className="w-3.5 h-3.5 animate-spin shrink-0" viewBox="0 0 24 24" fill="none">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
-                      </svg>
-                      Waiting for your browser…
-                    </>
-                  ) : (
-                    'Sign in with Music for Breathwork'
-                  )}
-                </button>
-                {loading && (
-                  <div className="flex flex-col gap-2">
-                    <p className="text-[11px] text-gray-500 leading-relaxed">
-                      Complete sign-in in the browser window that just opened, then return here.
-                    </p>
-                    <div className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => window.electronAPI.authReopenOAuth()}
-                        className="text-[11px] text-accent hover:text-accent/80 transition-colors underline underline-offset-2"
-                      >
-                        Reopen browser
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleCancelConnect}
-                        className="text-[11px] text-gray-400 hover:text-gray-200 transition-colors underline underline-offset-2 decoration-gray-700 hover:decoration-gray-400"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                )}
-                {error && (
-                  <p className="text-[11px] text-red-400">{error}</p>
-                )}
+          {/* Right — form */}
+          <div className="flex flex-col flex-1 p-8 gap-6">
+            <div className="flex justify-between items-start">
+              <div className="flex flex-col gap-1">
+                <span className="text-[16px] font-semibold text-gray-100">Sign in <span className="text-[11px] font-normal text-gray-500">· optional</span></span>
+                <span className="text-[11px] text-gray-500">Connect your Music for Breathwork account</span>
               </div>
-
-              <p className="text-[11px] text-gray-600 leading-relaxed">
-                Opens your browser to authorize securely — Limina Studio never sees your password.
-                Your account unlocks catalogue matching, phase tags, audio features, and playlist sync.
-              </p>
-
-              <div className="flex items-center gap-3 mt-auto pt-4 border-t border-surface-border">
-                <span className="text-[11px] text-gray-500">Just want to work with your own files?</span>
-                <button
-                  type="button"
-                  onClick={closeModal}
-                  className="text-[11px] font-medium text-gray-400 hover:text-gray-200 transition-colors underline underline-offset-2 decoration-gray-700 hover:decoration-gray-400"
-                >
-                  Skip for now
-                </button>
-              </div>
+              <CloseButton onClick={closeModal} size="w-4 h-4" className="mt-0.5" />
             </div>
 
+            <div className="flex flex-col gap-4">
+              <button
+                type="button"
+                onClick={handleConnect}
+                disabled={loading}
+                className="flex items-center justify-center gap-2 h-11 text-[13px] font-medium text-white bg-accent hover:bg-accent/80 rounded transition-colors disabled:opacity-60"
+              >
+                {loading ? (
+                  <>
+                    <svg className="w-3.5 h-3.5 animate-spin shrink-0" viewBox="0 0 24 24" fill="none">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+                    </svg>
+                    Waiting for your browser…
+                  </>
+                ) : (
+                  'Sign in with Music for Breathwork'
+                )}
+              </button>
+              {loading && (
+                <div className="flex flex-col gap-2">
+                  <p className="text-[11px] text-gray-500 leading-relaxed">
+                    Complete sign-in in the browser window that just opened, then return here.
+                  </p>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => window.electronAPI.authReopenOAuth()}
+                      className="text-[11px] text-accent hover:text-accent/80 transition-colors underline underline-offset-2"
+                    >
+                      Reopen browser
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCancelConnect}
+                      className="text-[11px] text-gray-400 hover:text-gray-200 transition-colors underline underline-offset-2 decoration-gray-700 hover:decoration-gray-400"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+              {error && (
+                <p className="text-[11px] text-red-400">{error}</p>
+              )}
+            </div>
+
+            <p className="text-[11px] text-gray-600 leading-relaxed">
+              Opens your browser to authorize securely — Limina Studio never sees your password.
+              Your account unlocks catalogue matching, phase tags, audio features, and playlist sync.
+            </p>
+
+            <div className="flex items-center gap-3 mt-auto pt-4 border-t border-surface-border">
+              <span className="text-[11px] text-gray-500">Just want to work with your own files?</span>
+              <button
+                type="button"
+                onClick={closeModal}
+                className="text-[11px] font-medium text-gray-400 hover:text-gray-200 transition-colors underline underline-offset-2 decoration-gray-700 hover:decoration-gray-400"
+              >
+                Skip for now
+              </button>
+            </div>
           </div>
-        </div>
+
+        </Dialog>
       )}
     </>
   )

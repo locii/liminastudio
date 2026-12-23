@@ -1,4 +1,5 @@
 import type { LibraryFile } from '../types'
+import { fadeInGain, fadeOutGain } from '../../../../shared/mixGain'
 import { audioStreamUrl } from './audioStreamUrl'
 
 /**
@@ -433,13 +434,13 @@ export class MixEngine {
     const isIn = target >= 0.5
     const expectedStart = isIn ? 0 : 1
     if (curve != null && Math.abs(cur - expectedStart) < 0.05) {
-      const N = 48, exp = Math.pow(4, -curve), arr = new Float32Array(N + 1)
+      const N = 48, arr = new Float32Array(N + 1)
       const equalPower = Math.abs(curve) < 0.01 // default → constant-power crossfade (no mid dip / duck)
       for (let j = 0; j <= N; j++) {
         const t = j / N
         arr[j] = equalPower
           ? (isIn ? Math.sin((t * Math.PI) / 2) : Math.cos((t * Math.PI) / 2))
-          : (isIn ? Math.pow(t, exp) : 1 - Math.pow(t, exp))
+          : (isIn ? fadeInGain(t, curve) : fadeOutGain(t, curve))
       }
       g.gain.setValueCurveAtTime(arr, now, dur)
     } else {

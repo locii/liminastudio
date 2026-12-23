@@ -11,6 +11,10 @@ export async function syncLibraryToMfb(): Promise<void> {
     .filter((f) => f.mfbApplied && f.mfbTrackId !== null)
     .map((f) => f.mfbTrackId as number)
 
+  // Nothing matched (e.g. just after re-indexing everything): sending an empty
+  // list would delete the server's records before they can be rebuilt.
+  if (trackIds.length === 0) return
+
   try {
     await window.electronAPI.syncLibrary(trackIds)
     console.log(`[syncLibrary] synced ${trackIds.length} tracks`)

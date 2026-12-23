@@ -2,6 +2,9 @@ import { useEffect, useRef } from 'react'
 import { useLibraryStore } from './library/store/libraryStore'
 import { useUIStore } from './uiStore'
 
+const SAVE_DELAY_MS = 800
+const SAVE_MAX_WAIT_MS = 10_000
+
 /**
  * Restores the login session and loads the catalogue from disk once at app start
  * — regardless of which surface is showing — and persists the catalogue
@@ -54,6 +57,7 @@ export function useCatalogueBootstrap(): void {
   // during a session weren't written until playback stopped.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null
+    let waitingSince = 0
     return useLibraryStore.subscribe((s, prev) => {
       if (!s.catalogueLoaded) return
       const changed =
@@ -68,9 +72,14 @@ export function useCatalogueBootstrap(): void {
         s.catalogueLoaded !== prev.catalogueLoaded
       if (!changed) return
       if (timer) clearTimeout(timer)
+      else waitingSince = Date.now()
+      // Background scans change a file several times a second for as long as they
+      // run, so cap the wait or nothing would be saved until they finish.
+      const wait = Math.max(0, Math.min(SAVE_DELAY_MS, waitingSince + SAVE_MAX_WAIT_MS - Date.now()))
       timer = setTimeout(() => {
+        timer = null
         window.electronAPI.saveCatalogue(useLibraryStore.getState().toCatalogue())
-      }, 800)
+      }, wait)
     })
   }, [])
 }

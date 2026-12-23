@@ -54,8 +54,12 @@ async function backupExisting(filePath: string): Promise<void> {
 /** Crash-proof save: back up the existing file, write + fsync to a temp file in
  *  a sibling .tmp/ dir, then atomically rename over the target. A crash or error
  *  can never leave a half-written or truncated .limina in place. */
-async function atomicWriteWithBackup(filePath: string, contents: string): Promise<void> {
+export async function atomicWriteWithBackup(filePath: string, contents: string): Promise<void> {
   await backupExisting(filePath)
+  await atomicWrite(filePath, contents)
+}
+
+async function atomicWrite(filePath: string, contents: string): Promise<void> {
   const tmpDir = join(dirname(filePath), '.tmp')
   await fs.mkdir(tmpDir, { recursive: true })
   const tmpPath = join(
@@ -70,6 +74,12 @@ async function atomicWriteWithBackup(filePath: string, contents: string): Promis
     await handle.close()
   }
   await fs.rename(tmpPath, filePath)
+}
+
+/** Remove the crash-recovery copies once the work is saved or discarded. */
+export async function clearAutosave(sessionFilePath?: string): Promise<void> {
+  await fs.unlink(AUTOSAVE_FILE).catch(() => {}) // already gone
+  if (sessionFilePath) await fs.unlink(join(dirname(sessionFilePath), '.autosave.limina')).catch(() => {})
 }
 
 export async function getRecent(): Promise<string[]> {
@@ -235,11 +245,11 @@ export function registerSessionHandlers(rebuildMenu?: () => void): void {
 
   ipcMain.handle('session:autosave', async (_, sessionJson: string, sessionFilePath?: string): Promise<void> => {
     // Always write to userData (startup recovery)
-    await fs.writeFile(AUTOSAVE_FILE, sessionJson, 'utf-8')
+    await atomicWrite(AUTOSAVE_FILE, sessionJson)
     // Also write next to the project file when one is open
     if (sessionFilePath) {
       const projectAutosave = join(dirname(sessionFilePath), '.autosave.limina')
-      await fs.writeFile(projectAutosave, sessionJson, 'utf-8').catch(() => {})
+      await atomicWrite(projectAutosave, sessionJson).catch(() => {})
     }
   })
 
@@ -254,11 +264,7 @@ export function registerSessionHandlers(rebuildMenu?: () => void): void {
   })
 
   ipcMain.handle('session:clearAutosave', async (_, sessionFilePath?: string): Promise<void> => {
-    try { await fs.unlink(AUTOSAVE_FILE) } catch { /* already gone */ }
-    if (sessionFilePath) {
-      const projectAutosave = join(dirname(sessionFilePath), '.autosave.limina')
-      try { await fs.unlink(projectAutosave) } catch { /* already gone */ }
-    }
+    await clearAutosave(sessionFilePath)
   })
 
   ipcMain.handle('window:setTitle', (_, title: string) => {
@@ -268,9 +274,9 @@ export function registerSessionHandlers(rebuildMenu?: () => void): void {
 
   ipcMain.handle(
     'session:collect',
-    async (_, sessionJson: string, sessionFilePath: string): Promise<string> => {
+    async (_, sessionJson: string | null, sessionFilePath: string): Promise<string> => {
       const updatedJson = await collectFiles(sessionJson, sessionFilePath)
-      await fs.writeFile(sessionFilePath, updatedJson, 'utf-8')
+      await atomicWriteWithBackup(sessionFilePath, updatedJson)
       return updatedJson
     }
   )
@@ -279,7 +285,7 @@ export function registerSessionHandlers(rebuildMenu?: () => void): void {
     'session:exportZip',
     async (
       _,
-      sessionJson: string,
+      sessionJson: string | null,
       sessionFilePath: string
     ): Promise<{ zipPath: string; updatedJson: string } | null> => {
       const sessionName = basename(sessionFilePath, '.limina')
@@ -291,7 +297,7 @@ export function registerSessionHandlers(rebuildMenu?: () => void): void {
       if (result.canceled || !result.filePath) return null
 
       const updatedJson = await collectFiles(sessionJson, sessionFilePath)
-      await fs.writeFile(sessionFilePath, updatedJson, 'utf-8')
+      await atomicWriteWithBackup(sessionFilePath, updatedJson)
 
       const sessionDir = dirname(sessionFilePath)
       const sessionFileName = basename(sessionFilePath)
@@ -306,13 +312,14 @@ export function registerSessionHandlers(rebuildMenu?: () => void): void {
 }
 
 // Copy all clip audio files into a files/ subfolder next to the .limina,
-// update paths in the JSON, and return the updated JSON string.
-async function collectFiles(sessionJson: string, sessionFilePath: string): Promise<string> {
+// update paths in the JSON, and return the updated JSON string. With no JSON,
+// collects the session as saved on disk, keeping whatever was edited in it.
+async function collectFiles(sessionJson: string | null, sessionFilePath: string): Promise<string> {
   const sessionDir = dirname(sessionFilePath)
   const filesDir = join(sessionDir, 'files')
   await fs.mkdir(filesDir, { recursive: true })
 
-  const data = JSON.parse(sessionJson) as { clips: Array<{ filePath: string }> }
+  const data = JSON.parse(sessionJson ?? await fs.readFile(sessionFilePath, 'utf-8')) as { clips: Array<{ filePath: string }> }
   const pathMap = new Map<string, string>()
 
   for (const clip of data.clips) {

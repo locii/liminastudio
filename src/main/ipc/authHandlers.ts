@@ -1,23 +1,14 @@
-import { ipcMain, safeStorage, app, shell } from 'electron'
-import { get, request } from 'https'
+import { ipcMain, shell } from 'electron'
 import { createServer } from 'http'
 import type { AddressInfo } from 'net'
 import { randomBytes, createHash } from 'crypto'
-import { join } from 'path'
-import { promises as fs } from 'fs'
-
-const BASE = 'https://musicforbreathwork.com/api'
-const SITE = BASE.replace(/\/api\/?$/, '') // web root, for the browser authorize page
-const TOKEN_FILE = join(app.getPath('userData'), 'auth.bin')
+import { MFB_SITE, clearToken, loadToken, mfbRequest, requireToken, saveToken } from '../mfbClient'
 
 /** Fixed client id agreed with the musicforbreathwork.com desktop authorize flow. */
 const OAUTH_CLIENT_ID = 'limina-desktop'
 
 /** Give up waiting for the browser callback after this long. */
 const OAUTH_TIMEOUT_MS = 3 * 60 * 1000
-
-/** Abort any single API request (e.g. the code→token exchange) that stalls this long. */
-const API_TIMEOUT_MS = 30 * 1000
 
 /** The browser sign-in currently waiting on its loopback callback, if any. */
 let pendingOAuth: { authUrl: string; cancel: () => void } | null = null
@@ -41,91 +32,6 @@ h1{font-size:17px;font-weight:600;margin:0 0 8px}p{color:#9ca3af;margin:0}</styl
 <body><div class="card"><div class="mark">${ok ? '◎' : '×'}</div><h1>${title}</h1><p>${body}</p></div></body></html>`
 }
 
-async function saveToken(token: string): Promise<void> {
-  const encrypted = safeStorage.encryptString(token)
-  await fs.writeFile(TOKEN_FILE, encrypted)
-}
-
-export async function loadToken(): Promise<string | null> {
-  try {
-    const encrypted = await fs.readFile(TOKEN_FILE)
-    return safeStorage.decryptString(encrypted)
-  } catch {
-    return null
-  }
-}
-
-async function clearToken(): Promise<void> {
-  try { await fs.unlink(TOKEN_FILE) } catch { /* already gone */ }
-}
-
-function apiPost<T>(path: string, body: unknown, token?: string): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const payload = Buffer.from(JSON.stringify(body), 'utf-8')
-    const parsed = new URL(`${BASE}${path}`)
-    const headers: Record<string, string | number> = {
-      'Content-Type': 'application/json',
-      'Content-Length': payload.length,
-      'Accept': 'application/json',
-      'User-Agent': 'LiminaLibrary/1.0',
-    }
-    if (token) headers['Authorization'] = `Bearer ${token}`
-    const req = request(
-      { hostname: parsed.hostname, path: parsed.pathname, method: 'POST', headers },
-      (res) => {
-        const chunks: Buffer[] = []
-        res.on('data', (c: Buffer) => chunks.push(c))
-        res.on('end', () => {
-          const body = Buffer.concat(chunks).toString('utf-8')
-          if (res.statusCode && res.statusCode >= 400) {
-            try {
-              const err = JSON.parse(body)
-              reject(new Error(err.message ?? `HTTP ${res.statusCode}`))
-            } catch {
-              reject(new Error(`HTTP ${res.statusCode}`))
-            }
-            return
-          }
-          try { resolve(JSON.parse(body) as T) } catch (e) { reject(e) }
-        })
-        res.on('error', reject)
-      }
-    )
-    req.on('error', reject)
-    req.setTimeout(API_TIMEOUT_MS, () => req.destroy(new Error('timeout')))
-    req.write(payload)
-    req.end()
-  })
-}
-
-function apiGet<T>(path: string, token: string): Promise<T> {
-  return new Promise((resolve, reject) => {
-    get(
-      `${BASE}${path}`,
-      {
-        headers: {
-          'Accept': 'application/json',
-          'User-Agent': 'LiminaLibrary/1.0',
-          'Authorization': `Bearer ${token}`,
-        },
-      },
-      (res) => {
-        const chunks: Buffer[] = []
-        res.on('data', (c: Buffer) => chunks.push(c))
-        res.on('end', () => {
-          const body = Buffer.concat(chunks).toString('utf-8')
-          if (res.statusCode && res.statusCode >= 400) {
-            reject(new Error(`HTTP ${res.statusCode}`))
-            return
-          }
-          try { resolve(JSON.parse(body) as T) } catch (e) { reject(e) }
-        })
-        res.on('error', reject)
-      }
-    ).on('error', reject)
-  })
-}
-
 export interface AuthUser {
   id: number
   name: string
@@ -134,7 +40,7 @@ export interface AuthUser {
 
 export function registerAuthHandlers(): void {
   ipcMain.handle('auth:login', async (_, email: string, password: string) => {
-    const result = await apiPost<{ token: string; user: AuthUser }>('/auth/login', { email, password })
+    const result = await mfbRequest<{ token: string; user: AuthUser }>('POST', '/auth/login', { body: { email, password } })
     await saveToken(result.token)
     return result.user
   })
@@ -198,7 +104,7 @@ export function registerAuthHandlers(): void {
           const port = (server.address() as AddressInfo).port
           redirectUri = `http://127.0.0.1:${port}/callback`
           const authUrl =
-            `${SITE}/desktop/authorize?` +
+            `${MFB_SITE}/desktop/authorize?` +
             new URLSearchParams({
               client_id: OAUTH_CLIENT_ID,
               response_type: 'code',
@@ -214,9 +120,9 @@ export function registerAuthHandlers(): void {
       }
     )
 
-    const result = await apiPost<{ token: string; expires_at: string; user: AuthUser }>(
-      '/auth/token',
-      { code, code_verifier: verifier, redirect_uri: redirectUri, device_name: 'Limina Studio' }
+    const result = await mfbRequest<{ token: string; expires_at: string; user: AuthUser }>(
+      'POST', '/auth/token',
+      { body: { code, code_verifier: verifier, redirect_uri: redirectUri, device_name: 'Limina Studio' } }
     )
     await saveToken(result.token)
     return result.user
@@ -236,7 +142,7 @@ export function registerAuthHandlers(): void {
   ipcMain.handle('auth:logout', async () => {
     const token = await loadToken()
     if (token) {
-      try { await apiPost('/auth/logout', {}, token) } catch { /* ignore if token already invalid */ }
+      try { await mfbRequest('POST', '/auth/logout', { token, body: {}, retryWaitMs: 0 }) } catch { /* ignore if token already invalid */ }
     }
     await clearToken()
   })
@@ -245,7 +151,7 @@ export function registerAuthHandlers(): void {
     const token = await loadToken()
     if (!token) return null
     try {
-      return await apiGet<AuthUser>('/auth/me', token)
+      return await mfbRequest<AuthUser>('GET', '/auth/me', { token })
     } catch {
       return null
     }
@@ -255,7 +161,7 @@ export function registerAuthHandlers(): void {
     const token = await loadToken()
     if (!token) return []
     try {
-      const res = await apiGet<unknown>('/user/playlists', token)
+      const res = await mfbRequest<unknown>('GET', '/user/playlists', { token })
       console.log('[auth:getUserPlaylists] raw response:', JSON.stringify(res).slice(0, 400))
       // Handle both bare array and object-wrapped { data: [...] } / { playlists: [...] }
       const arr: unknown[] = Array.isArray(res)
@@ -284,9 +190,7 @@ export function registerAuthHandlers(): void {
     const token = await loadToken()
     if (!token) return []
     try {
-      const res = await apiGet<unknown>(
-        `/user/playlists/tracks/search?q=${encodeURIComponent(query)}`, token
-      )
+      const res = await mfbRequest<unknown>('GET', `/user/playlists/tracks/search?q=${encodeURIComponent(query)}`, { token })
       console.log('[auth:searchPlaylistTracks] raw response:', JSON.stringify(res).slice(0, 500))
       const arr: unknown[] = Array.isArray(res)
         ? res
@@ -314,16 +218,15 @@ export function registerAuthHandlers(): void {
   })
 
   ipcMain.handle('auth:syncLibrary', async (_, trackIds: number[]) => {
-    const token = await loadToken()
-    if (!token) throw new Error('Not authenticated')
-    return apiPost<{ synced: boolean; count: number }>('/library/sync', { track_ids: trackIds }, token)
+    const token = await requireToken()
+    return mfbRequest<{ synced: boolean; count: number }>('POST', '/library/sync', { token, body: { track_ids: trackIds } })
   })
 
   ipcMain.handle('auth:getPlaylist', async (_, id: number) => {
     const token = await loadToken()
     if (!token) return null
     try {
-      const res = await apiGet<Record<string, unknown>>(`/playlist/${id}`, token)
+      const res = await mfbRequest<Record<string, unknown>>('GET', `/playlist/${id}`, { token })
       const rawSegments = (res['segments'] ?? []) as Record<string, unknown>[]
       return {
         id: res['id'] as number,

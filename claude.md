@@ -1,416 +1,149 @@
-# BreathworkMix — Claude Code Project Context
+# Limina Studio — project context
 
-## What This App Is
+## What this is
 
-A desktop multitrack audio editor built for Holotropic Breathwork facilitators.
-Users load music tracks, arrange them on a timeline, set crossfades between
-clips, preview the full mix, and export as a single audio file.
+A desktop app for breathwork facilitators. It has four workspaces:
 
-Think: slimmed-down Adobe Audition, purpose-built for 3-hour breathwork sets.
+- **Library**: index music folders, match tracks to Music for Breathwork (MFB), tag, set cue points
+- **Playlists** and **Sessions**: MFB playlists, session templates, recorded sessions
+- **Mix Mode**: multitrack editor for sets of about 3 hours, exported as one audio file
+- **Session Mode**: play a live session from a queue, with automatic crossfades
 
-## Tech Stack
+It began as two apps, BreathworkMix and Limina Library, now under one shell. The package is
+still called `limina-mix`, which is also the name of the user data folder: don't rename it.
 
-- Electron (v28+) — desktop shell, filesystem, ffmpeg
-- React 18 + TypeScript — all UI lives in renderer
-- electron-vite — dev server and build tooling
-- WaveSurfer.js (v7) — waveform rendering
-- Tone.js (v14) — audio engine, scheduling, crossfades
-- ffmpeg-static — bundled ffmpeg binary (no system dependency)
-- Tailwind CSS — styling (dark theme only)
-- Zustand — global state (session, transport, UI state)
+## Commands
 
-## Project Structure
+- `npm run dev`: run the app. Changes in `src/main` or `src/preload` need a restart.
+- `npm run typecheck`: builds don't check types, so run this.
+- `npm test`: Vitest. Tests sit beside the code as `*.test.ts` and have no DOM, so put logic
+  worth testing in `lib/`, not in components.
 
-src/
-main/
-index.ts # Electron main process entry
-ipc/
-fileHandlers.ts # File open, save, export dialogs
-audioHandlers.ts # Waveform peak extraction
-ffmpegHandlers.ts # Mixdown and encode
-ffmpeg.ts # ffmpeg-static wrapper utilities
-preload/
-index.ts # contextBridge IPC definitions
-renderer/
-main.tsx # React entry point
-App.tsx
-components/
-TransportBar/
-TrackHeader/
-Timeline/
-ClipBlock/
-CrossfadeHandle/
-PropertiesPanel/
-WaveformDisplay/
-store/
-sessionStore.ts # Zustand: tracks, clips, session
-transportStore.ts # Zustand: playhead, playing, zoom
-audio/
-audioEngine.ts # Single AudioContext, Tone.js setup
-scheduler.ts # Clip playback scheduling
-crossfade.ts # Equal-power crossfade logic
-hooks/
-useAudioEngine.ts
-useTimeline.ts
-useKeyboardShortcuts.ts
-types/
-index.ts # All shared TypeScript types
+CI runs both on every pull request, on pushes to `main`, and before a release is built.
 
-## Core Data Model — Never Change Without Noting It Here
+## Stack
 
-```typescript
-interface Session {
-  id: string;
-  name: string;
-  tracks: Track[];
-  clips: Clip[];
-  timeline: TimelineState;
-  createdAt: string;
-  updatedAt: string;
-}
+Electron, electron-vite, React 18, TypeScript, Zustand, Tailwind (dark theme only), and a
+bundled ffmpeg (`ffmpeg-static`). Audio is plain Web Audio and `<audio>` elements, and
+waveforms are drawn on canvas. There is no Tone.js or WaveSurfer.
 
-interface Track {
-  id: string;
-  name: string;
-  color: string; // hex, for waveform tinting
-  volume: number; // 0–1
-  muted: boolean;
-  solo: boolean;
-  order: number;
-}
+## Layout
 
-interface Clip {
-  id: string;
-  trackId: string;
-  filePath: string;
-  fileName: string;
-  startTime: number; // seconds on the timeline (left edge)
-  duration: number; // full file duration
-  trimStart: number; // seconds trimmed from file start
-  trimEnd: number; // seconds trimmed from file end
-  fadeIn: number; // seconds
-  fadeOut: number; // seconds
-  volume: number; // 0–1, clip-level gain
-}
-
-interface TimelineState {
-  zoom: number; // pixels per second (default: 10)
-  scrollX: number; // pixels scrolled from left
-  duration: number; // total session length in seconds
-}
-
-interface TransportState {
-  playhead: number; // seconds
-  playing: boolean;
-  looping: boolean;
-  loopStart: number;
-  loopEnd: number;
-}
+```
+src/main/            Electron main process: windows, menu, local audio server
+  ipc/               one file of handlers per area
+  ffmpeg.ts          every ffmpeg call goes through here
+  exportFilter.ts    builds the export's ffmpeg filter from clips
+  mfbClient.ts       Music for Breathwork API and sign-in token
+  decodeCache.ts     cached results of decoding whole files
+src/preload/         window.electronAPI; its types are in index.d.ts
+src/shared/          used by both processes: types.ts, mixGain.ts
+src/renderer/src/
+  Root.tsx           picks the workspace on screen
+  uiStore.ts         which workspace, and what to open in it
+  ui/                shared interface pieces: Dialog, CloseButton, GuidedTour, format.ts
+  collections/       parts of the Playlists and Sessions screens
+  library/           Library and Session Mode
+  mix/               Mix Mode
 ```
 
-## IPC Contract — Renderer ↔ Main
+`library/` and `mix/` each have `components/`, `hooks/`, `lib/` and `store/`.
+Leaving a workspace unmounts it. Anything that must outlive that goes in a store or in a
+module outside React, such as `library/lib/libraryJobs.ts`.
 
-All calls go through contextBridge. Never use nodeIntegration.
+## Data
 
-```typescript
-// Exposed as window.electronAPI
-{
-  // File operations
-  openAudioFiles: () => Promise<AudioFileMeta[]>
-  saveSession: (session: Session) => Promise<string>  // returns path
-  loadSession: () => Promise<Session | null>
+The types are the reference; don't copy them here.
 
-  // Audio processing (main process, off UI thread)
-  getWaveformPeaks: (filePath: string, samplesPerPixel: number)
-    => Promise<number[]>
-  getAudioMetadata: (filePath: string)
-    => Promise<{ duration: number; sampleRate: number; channels: number }>
+- `src/shared/types.ts`: `LibraryFile`, `Catalogue` and the MFB types
+- `src/renderer/src/mix/types/index.ts`: `Session`, `Track`, `Clip`
 
-  // Export
-  exportMix: (exportConfig: ExportConfig) => Promise<string>
-  onExportProgress: (callback: (pct: number) => void) => void
-}
+Mixes are saved as `.limina` files (JSON) that point at the original audio. Copying audio
+into the project folder is opt-in ("Collect"). Saves are atomic and keep rolling backups.
 
-interface AudioFileMeta {
-  path: string
-  name: string
-  duration: number
-  sampleRate: number
-  channels: number
-}
+If a saved field changes meaning, bump the version and repair old files when they are read.
 
-interface ExportConfig {
-  clips: Clip[]
-  tracks: Track[]
-  outputPath: string
-  format: 'wav' | 'mp3'
-  sampleRate: 44100 | 48000
-  bitrate?: 128 | 192 | 320   // MP3 only
-}
-```
+## Talking to the main process
 
-## Audio Engine Rules
+Everything goes through `window.electronAPI`. To add a call, edit three places: the handler
+in `src/main/ipc/`, `src/preload/index.ts` and `src/preload/index.d.ts`.
 
-1. ONE AudioContext for the entire app — created once in audioEngine.ts,
-   never recreated
-2. All clips scheduled against AudioContext.currentTime — never use
-   setTimeout for audio timing
-3. Waveform peaks are fetched via IPC (main process decodes with ffmpeg)
-   — never decode in the renderer for display purposes
-4. Playback uses Tone.js Players scheduled on the transport
-5. Crossfades use equal-power curves (not linear) — see crossfade.ts
-6. On stop: cancel all scheduled sources, don't destroy the AudioContext
+File menu actions are in two places, the native menu (`src/main/index.ts`) and the dropdown
+in Mix's `TransportBar`. Add new ones to both.
 
-## Timeline Rules
+## Audio rules
 
-1. Pixels-per-second = zoom value (default 10px/s, range 2–100)
-2. Clip position: clip.startTime \* zoom = left offset in pixels
-3. Clip width: (clip.duration - clip.trimStart - clip.trimEnd) \* zoom
-4. Crossfade overlap: when two clips on the same track overlap,
-   the overlap region IS the crossfade — no separate UI element needed
-5. Minimum clip length after trimming: 1 second
-6. Snap to: other clip edges, playhead, grid (every 5s by default)
+1. Mix Mode has one `AudioContext`, owned by `mix/audio/audioEngine.ts`.
+2. Fades, automation, mute and solo are worked out only in `src/shared/mixGain.ts`, so
+   playback, the drawings and exports agree. Crossfades are equal-power.
+3. Never decode whole files in the renderer. The main process does it, through `decodeCache.ts`.
+4. Session Mode plays through `library/lib/mixEngine.ts`, a separate engine.
+5. A file may be an online-only cloud placeholder that reads as empty or as length 0. Never
+   save over good data with what such a read returned.
 
-## UI/UX Rules
+## Timeline rules
 
-- Dark theme throughout — background #0f0f0f, panels #1a1a1a,
-  borders #2a2a2a, accent #6366f1 (indigo)
-- Waveforms: filled, colour-tinted per track, progress overlay slightly
-  lighter than base colour
-- Selected clip: accent border + subtle glow
-- Hover states on all interactive elements
-- Keyboard shortcuts:
-  - Space: play/stop
-  - R: return to start
-  - L: toggle loop
-  - Cmd/Ctrl+Z: undo (implement basic undo stack)
-  - Cmd/Ctrl+S: save session
-  - Cmd/Ctrl+E: open export dialog
-  - Delete: remove selected clip
-  - +/-: zoom in/out
+1. Zoom is pixels per second. A clip starts at `startTime * zoom`, and its width is
+   `(duration - trimStart - trimEnd) * zoom`.
+2. Where two clips on a track overlap, the overlap is the crossfade.
+3. The shortest clip after trimming is 1 second.
+4. Clips snap to other clips, the playhead and the grid.
 
-## What NOT To Do
+## Interface rules
 
-- Do not use nodeIntegration: true — always IPC
-- Do not decode full audio buffers in renderer for waveform display
-- Do not use inline styles — Tailwind classes only
-- Do not create multiple AudioContext instances
-- Do not put business logic in components — hooks and stores only
-- Do not skip TypeScript types — every function must be typed
-- Do not use any — use unknown and narrow it
+- Colours come from `tailwind.config.js` (`surface-*`, `accent`). Avoid new hex values.
+- Use Tailwind classes. Inline styles are only for values worked out at run time, such as
+  widths and positions, and for `WebkitAppRegion`.
+- Show lengths, positions and sizes with `ui/format.ts`.
+- Build modals from `Dialog` or `ConfirmDialog` in `ui/Dialog.tsx`.
+- Every control has a hover state and a label or title.
+- Don't put a › separator between the home button and the workspace switcher in Mix.
 
-## Build Phases
+## Code rules
 
-### ✅ Phase 1 — COMPLETE WHEN CONFIRMED
+- No `any`: use `unknown` and narrow it. Type every function.
+- Components draw. Logic goes in hooks, stores and `lib/`.
+- Never turn on `nodeIntegration`.
+- Before writing a helper, check the decisions log below for the shared version.
 
-- Electron window opens with dark UI
-- Add Track button → file dialog → loads WAV/MP3
-- Track appears with waveform rendered via WaveSurfer
-- Basic play/stop transport with playhead
+## Release checklist
 
-### 🔲 Phase 2 — DO NOT START UNTIL PHASE 1 CONFIRMED
+1. Rename the "Unreleased" section of `CHANGELOG.md` to `## vX.Y.Z`, or add that section, with
+   a bullet for every change. It becomes the GitHub release text and the What's New screen.
+2. Set the version in `package.json` and `package-lock.json`.
+3. Commit, tag `vX.Y.Z`, and push the commit and the tag.
+4. The release workflow checks, signs, notarizes and publishes, then rebuilds
+   getliminastudio.com. Signing is covered in `SIGNING.md`.
 
-See: PHASE2_PROMPT.md
-
-### 🔲 Phase 3 — DO NOT START UNTIL PHASE 2 CONFIRMED
-
-See: PHASE3_PROMPT.md
-
-## Release Checklist
-
-When bumping the version and tagging a release, always:
-
-1. Update `package.json` version
-2. Write a clear GitHub Release body with bullet-point descriptions of every change — the changelog at `../getliminastudio/app/mix/changelog/page.tsx` auto-fetches from the GitHub releases API (no manual changelog edit needed)
-3. Commit the version bump, tag (e.g. `git tag v0.x.y`), and push both the commit and the tag
-4. Create the GitHub Release (or let the CI workflow create it) with the release body — `getliminastudio` will pick it up automatically within 1 hour
+Known work that hasn't been done is in `backlog.md`.
 
 ## Known Issues & Decisions Log
 
 (Claude Code: append to this section when you make an architectural
 decision or hit a limitation)
 
-- [date] Decision: using ffmpeg-static over system ffmpeg for portability
-
-PHASE2_PROMPT.md — paste this into Claude Code when Phase 1 is done:
-markdown# Phase 2: Timeline, Clips & Crossfades
-
-Phase 1 is confirmed working. Now build Phase 2.
-Read CLAUDE.md fully before writing any code.
-
-## Goals
-
-1. Clips rendered as draggable blocks on a pixel-based timeline
-2. Crossfade when clips overlap on the same track
-3. Zoom control
-4. Selected clip properties in the panel
-
-## Task List — implement in this order, confirm each before next
-
-### 2.1 — Timeline Canvas
-
-- Horizontal scrollable timeline area below track headers
-- Time ruler at top (marks every 5s, labels every 30s)
-- Playhead as a vertical red line that moves during playback
-- Grid lines every 5 seconds (subtle, #1f1f1f)
-- Zoom: +/- buttons and keyboard shortcuts change px/s,
-  timeline re-renders accordingly
-- Clicking the timeline moves the playhead
-
-### 2.2 — Clip Blocks
-
-- Each clip renders as a coloured block on its track row
-- Position: clip.startTime \* zoom px from left
-- Width: (duration - trimStart - trimEnd) \* zoom px
-- Shows: waveform (WaveSurfer peaks already fetched),
-  file name label top-left, fade-in/fade-out triangles
-- Drag horizontally to change startTime (snap to grid + other clips)
-- Right-click context menu: Remove Clip, Duplicate, Properties
-- Click to select (highlight with accent border)
-
-### 2.3 — Crossfade Logic
-
-When two clips on the same track overlap:
-
-- Calculate overlap duration: overlapDuration =
-  (clip1.startTime + clip1.effectiveDuration) - clip2.startTime
-- Clamp to min 0.1s, max half the shorter clip's duration
-- Store as clip1.fadeOut = overlapDuration, clip2.fadeIn = overlapDuration
-- Render crossfade zone: diagonal lines pattern over the overlap region
-- In the audio engine, apply equal-power curves (see crossfade.ts)
-- Equal power formula:
-  gainA = Math.cos(t _ 0.5 _ Math.PI) // t: 0→1 over fade
-  gainB = Math.cos((1 - t) _ 0.5 _ Math.PI)
-
-### 2.4 — Properties Panel
-
-When a clip is selected, the bottom panel shows:
-
-- File name (read only)
-- Track (dropdown to move clip to another track)
-- Start time (editable number input, in seconds)
-- Fade in duration (seconds, 0 to half clip length)
-- Fade out duration (seconds, 0 to half clip length)
-- Clip volume (slider 0–100%)
-- All fields update the Zustand store on change
-- Changes reflect immediately in timeline and audio engine
-
-### 2.5 — Playback with Timeline Clips
-
-Update the audio scheduler to:
-
-- Read all clips from the session store
-- For each clip, schedule a Tone.Player at the correct
-  AudioContext time offset
-- Apply clip.volume as a GainNode
-- Apply fade curves using Tone.js automation:
-  player.volume.rampTo(-Infinity, fadeIn) // fade in
-- Respect clip.trimStart: player.start(when, clip.trimStart)
-- On stop: dispose all players cleanly
-
-## Definition of Done for Phase 2
-
-- [ ] Can load 3+ audio files as clips on different tracks
-- [ ] Can drag clips to different positions on the timeline
-- [ ] Overlapping clips on the same track crossfade correctly on playback
-- [ ] Zoom in/out works, waveforms remain accurate
-- [ ] Selecting a clip shows correct values in properties panel
-- [ ] Editing properties panel values updates playback behaviour
-- [ ] No AudioContext warnings in console
-- [ ] No TypeScript errors
-
-PHASE3_PROMPT.md — for when Phase 2 is solid:
-markdown# Phase 3: Export, Save/Load & Polish
-
-Phase 2 is confirmed working. Now build Phase 3.
-Read CLAUDE.md fully before writing any code.
-
-## Goals
-
-1. Export the mix to WAV or MP3
-2. Save and load sessions as JSON
-3. Keyboard shortcuts
-4. General polish and stability
-
-## Task List
-
-### 3.1 — Session Save/Load
-
-- Cmd/Ctrl+S → save session as JSON file (via IPC saveSession)
-- On load (Cmd/Ctrl+O or welcome screen) → IPC loadSession →
-  restore full session state including all clips and timeline position
-- Recent sessions list (store last 5 paths in electron-store)
-- On app open with no session: show a welcome screen with
-  "New Session" and "Open Recent" options
-- Session JSON includes all Clip and Track data — file paths are
-  absolute, warn user if a file is missing on load
-
-### 3.2 — Export
-
-Cmd/Ctrl+E opens export dialog:
-
-- Output format: WAV (uncompressed) or MP3
-- If MP3: bitrate selector (128 / 192 / 320 kbps)
-- Sample rate: 44100 or 48000 Hz
-- Output file picker
-- "Export" button triggers IPC exportMix
-
-In main process (ffmpegHandlers.ts):
-
-- Use OfflineAudioContext to render the full mix to an AudioBuffer
-  (or use ffmpeg directly with filter_complex for mixing —
-  prefer ffmpeg approach for long files to avoid memory issues)
-- ffmpeg approach:
-  1. Write each clip's timing to an ffmpeg filter_complex command
-  2. Use adelay, afade, apad, and amix filters
-  3. Stream output — do not buffer entire file in memory
-- Send progress events back to renderer via IPC onExportProgress
-- Show progress bar in export dialog during render
-
-### 3.3 — Undo/Redo
-
-- Implement a simple undo stack in Zustand
-- Actions that are undoable: move clip, delete clip, add clip,
-  change fade, change volume
-- Max stack depth: 50
-- Cmd/Ctrl+Z: undo, Cmd/Ctrl+Shift+Z: redo
-- Show current action name in a small toast when undone
-
-### 3.4 — Keyboard Shortcuts
-
-Implement all shortcuts from CLAUDE.md:
-
-- Space: play/stop
-- R: return playhead to 0
-- L: toggle loop
-- Delete/Backspace: delete selected clip
-- +/-: zoom timeline
-- Cmd/Ctrl+S: save
-- Cmd/Ctrl+E: export
-- Cmd/Ctrl+Z/Shift+Z: undo/redo
-- Escape: deselect clip
-
-### 3.5 — Polish
-
-- Loading state when waveform peaks are being fetched
-  (spinner inside clip block)
-- Toast notifications for: session saved, export complete,
-  file not found on load
-- Drag audio files from Finder/Explorer directly onto a track row
-  (use Electron's will-navigate + webContents drop events)
-- App menu (File, Edit, View) with all major actions
-- About dialog with version number
-- Window title: "[Session Name] — BreathworkMix"
-- Dirty state indicator: asterisk in title when unsaved changes exist
-
-## Definition of Done for Phase 3
-
-- [ ] Can save a session and reopen it with all clips intact
-- [ ] Export to WAV produces a correctly mixed audio file
-- [ ] Export to MP3 produces a correctly mixed audio file
-- [ ] Progress bar shows during export
-- [ ] Undo/redo works for clip moves and deletions
-- [ ] All keyboard shortcuts work
-- [ ] Drag-and-drop files onto tracks works
-- [ ] No console errors in production build
-- [ ] App builds and runs as a distributable (electron-builder)
+- [Phase 1] Decision: using ffmpeg-static over system ffmpeg for portability
+- [2026-12-22] Decision: fades, volume automation and mute/solo rules live only in
+  `src/shared/mixGain.ts`; playback, drawings and `src/main/exportFilter.ts` all use it.
+  `exportFilter.test.ts` renders through real ffmpeg to check exports match playback.
+- [2026-12-22] Decision: the catalogue is version 0.2.0. Fade curves run -1 to 1 with
+  default 0; `readCurve` repairs older catalogues once. Bump the version when a saved
+  field changes meaning.
+- [2026-12-22] Master volume is for listening only and is not applied to exports.
+- [2026-12-22] Decision: library matching, sync and scans run from
+  `library/lib/libraryJobs.ts`, outside React, once per launch or sign-in. Don't start
+  them from a component: the Library unmounts on every workspace switch.
+- [2026-12-22] Decision: whole-file decodes for measuring audio go through `cached` in
+  `src/main/decodeCache.ts` (3 at a time, stored on disk). Waveform detail comes from
+  `mix/lib/peakCount.ts` only, so every screen shares the same cached peaks.
+- [2026-12-23] Decision: one shared version of each of these; don't write another.
+  ffmpeg: `src/main/ffmpeg.ts`. Music for Breathwork API and token: `src/main/mfbClient.ts`.
+  Linking a file to a track: `matchPatch` in `library/lib/mfbMatch.ts`. Adding a clip:
+  `addFileToTrack` / `finishAddingClip` in `mix/lib/addClip.ts`. Waveforms: `mix/lib/waveforms.ts`.
+- [2026-12-23] Decision: large screens are split by job, not by size. Session Mode is in
+  `library/components/session/`, the file list in `library/components/files/`, the track
+  panel in `library/components/track/`, Playlists and Sessions in `collections/`. Logic goes
+  to the `hooks/` or `lib/` folder beside it. The file list's columns are one table,
+  `library/lib/fileColumns.ts`; add a column there and a case in `FileRow`'s `Cell`.
+- [2026-12-23] Decision: every modal uses `ui/Dialog.tsx`, which traps focus and closes on
+  Escape. Workspace shortcuts must check `isDialogOpen()` so keys don't act behind a dialog.

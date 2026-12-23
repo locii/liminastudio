@@ -1,5 +1,5 @@
 import { ipcMain, dialog, shell } from 'electron'
-import { promises as fs } from 'fs'
+import { atomicWriteWithBackup } from './sessionHandlers'
 
 export function registerStudioHandlers(): void {
   ipcMain.handle('studio:saveSession', async (_, json: string, defaultName: string) => {
@@ -9,7 +9,7 @@ export function registerStudioHandlers(): void {
       filters: [{ name: 'Limina Session', extensions: ['limina'] }],
     })
     if (canceled || !filePath) return null
-    await fs.writeFile(filePath, json, 'utf-8')
+    await atomicWriteWithBackup(filePath, json)
     return filePath
   })
 

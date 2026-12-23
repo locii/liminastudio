@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { useLibraryStore } from '../store/libraryStore'
+import { matchPatch } from '../lib/mfbMatch'
 import { mfbTrackUrl, appleMusicDeepLink } from '../types'
-import type { BreathworkPhase, LibraryFile, MfbAudioFeatures } from '../types'
+import type { LibraryFile } from '../types'
+import { formatFileSize } from '../../ui/format'
 
 export function MissingTrackPanel(): JSX.Element {
   const selectedMissingTrackId = useLibraryStore((s) => s.selectedMissingTrackId)
@@ -99,33 +101,10 @@ export function MissingTrackPanel(): JSX.Element {
       }
       if (!resolvedFileId) return
 
-      const data = (await window.electronAPI.mfbGetTrack(track.id)) as {
-        id: number
-        title: string
-        description: string
-        artists: { id: number; name: string }[]
-        album: { id: number; title: string; image_url: string }
-        tags: Record<string, { id: number; name: string; slug: { en: string } }[]>
-        audio_features?: MfbAudioFeatures
-      }
-      const tagsData = data.tags ?? {}
-      const artist = (data.artists ?? []).map((a) => a.name).join(', ')
-      const tags = Object.values(tagsData).flat().map((t) => t.name)
-      const hourSlug = tagsData['Hour']?.[0]?.slug?.en
-      updateFile(resolvedFileId, {
-        artist,
-        album: data.album?.title ?? '',
-        tags,
-        notes: data.description ?? '',
-        trackTitle: data.title,
-        mfbTrackId: data.id,
-        mfbApplied: true,
-        appliedPathGuess: true,
-        audioFeatures: data.audio_features ?? null,
-        bandcampUrl: (data as { bandcamp_url?: string }).bandcamp_url ?? null,
-        beatportUrl: (data as { beatport_url?: string }).beatport_url ?? null,
-        ...(hourSlug ? { breathworkPhase: hourSlug as BreathworkPhase } : {}),
-      })
+      const detail = await window.electronAPI.mfbGetTrack(track.id)
+      const file = useLibraryStore.getState().files.find((f) => f.id === resolvedFileId)
+      if (!file) return
+      updateFile(file.id, matchPatch(file, detail))
       setDone(true)
       setTimeout(() => {
         selectFile(resolvedFileId!)
@@ -346,11 +325,6 @@ export function MissingTrackPanel(): JSX.Element {
   )
 }
 
-function formatSize(bytes: number): string {
-  if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`
-  return `${(bytes / 1_000).toFixed(0)} KB`
-}
-
 function LibraryFileRow({ file, picked, onPick }: { file: LibraryFile; picked: boolean; onPick: () => void }): JSX.Element {
   const [tooltipPos, setTooltipPos] = useState<{ x: number; y: number } | null>(null)
   return (
@@ -374,7 +348,7 @@ function LibraryFileRow({ file, picked, onPick }: { file: LibraryFile; picked: b
           >
             <div className="font-medium break-all">{file.fileName}</div>
             <div className="text-gray-400 mt-0.5 break-all">{file.folderPath}</div>
-            <div className="text-gray-500 mt-0.5 uppercase">{file.format} · {(file.sampleRate / 1000).toFixed(0)} kHz · {formatSize(file.fileSize)}</div>
+            <div className="text-gray-500 mt-0.5 uppercase">{file.format} · {(file.sampleRate / 1000).toFixed(0)} kHz · {formatFileSize(file.fileSize)}</div>
           </div>
         )}
       </div>

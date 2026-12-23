@@ -1,4 +1,5 @@
 export type {
+  MfbTrackDetail, MfbSearchResult,
   BreathworkPhase,
   WatchedFolder,
   LibraryFile,

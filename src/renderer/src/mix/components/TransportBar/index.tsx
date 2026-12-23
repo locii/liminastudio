@@ -3,6 +3,7 @@ import { useSessionStore } from '../../store/sessionStore'
 import { useTransportStore } from '../../store/transportStore'
 import { audioEngine } from '../../audio/audioEngine'
 import { KeyboardShortcuts } from '../KeyboardShortcuts'
+import { isDialogOpen } from '../../../useDialog'
 
 interface Props {
   onAddTrack: () => void
@@ -95,16 +96,17 @@ export function TransportBar({
       if (tag === 'INPUT' || tag === 'TEXTAREA' || activeEl?.isContentEditable) return
       const mod = e.metaKey || e.ctrlKey
       if (mod) return
+      if (e.key === '?' && (shortcutsOpen || !isDialogOpen())) { e.preventDefault(); setShortcutsOpen((v) => !v); return }
+      if (isDialogOpen()) return
       if (e.code === 'Space') { e.preventDefault(); await handlePlayStop() }
       if (e.code === 'KeyR') { e.preventDefault(); handleStop() }
       if (e.code === 'KeyL') { e.preventDefault(); toggleLoop() }
       if (e.key === '+' || e.key === '=') { e.preventDefault(); setZoom(zoom * 1.5) }
       if (e.key === '-') { e.preventDefault(); setZoom(zoom / 1.5) }
-      if (e.key === '?') { e.preventDefault(); setShortcutsOpen((v) => !v) }
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [playing, clips, tracks, toggleLoop, zoom, setZoom])
+  }, [playing, clips, tracks, toggleLoop, zoom, setZoom, shortcutsOpen])
 
   const derivedName = sessionLabel ||
     (currentFilePath ? currentFilePath.split(/[\\/]/).pop()?.replace(/\.limina$/, '') : null) ||

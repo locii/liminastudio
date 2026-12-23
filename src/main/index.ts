@@ -3,9 +3,8 @@ import type { MenuItemConstructorOptions } from 'electron'
 import { join, extname, basename } from 'path'
 import { promises as fs, createReadStream, readFileSync } from 'fs'
 import { createServer } from 'http'
-import { spawn } from 'child_process'
 import { randomBytes, timingSafeEqual } from 'crypto'
-import ffmpegPath from 'ffmpeg-static'
+import { spawnFfmpeg } from './ffmpeg'
 import type { AddressInfo } from 'net'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { autoUpdater } from 'electron-updater'
@@ -34,7 +33,9 @@ function initAutoUpdater(): void {
     updateReadyVersion = info.version
     mainWindow?.webContents.send('updater:downloaded', info.version)
   })
-  ipcMain.on('updater:quitAndInstall', () => {
+  ipcMain.on('updater:quitAndInstall', async () => {
+    if (mainWindow && !(await confirmUnsaved(mainWindow))) return
+    approveClose()
     autoUpdater.quitAndInstall()
   })
   ipcMain.handle('updater:check', async () => {
@@ -131,8 +132,6 @@ function hasValidAudioToken(segment: string): boolean {
 }
 
 function startAudioServer(): void {
-  const ffmpeg = (ffmpegPath as string).replace('app.asar', 'app.asar.unpacked')
-
   const server = createServer(async (req, res) => {
     // Reject DNS-rebinding requests: only the literal loopback host is valid.
     if (req.headers.host !== `127.0.0.1:${audioServerPort}`) {
@@ -220,7 +219,7 @@ function startAudioServer(): void {
       '-f', 'flac', '-compression_level', '0', 'pipe:1',
     ]
     res.writeHead(200, { 'Content-Type': 'audio/flac' })
-    const ff = spawn(ffmpeg, ffArgs)
+    const ff = spawnFfmpeg(ffArgs)
     activeTranscodes.add(ff)
     ff.on('exit', () => activeTranscodes.delete(ff))
     ff.stdout.pipe(res)
@@ -283,7 +282,6 @@ import { registerAudioHandlers } from './ipc/audioHandlers'
 import { registerFfmpegHandlers } from './ipc/ffmpegHandlers'
 import { registerSessionHandlers, getRecent } from './ipc/sessionHandlers'
 import { registerPdfHandlers } from './ipc/pdfHandlers'
-import { registerMfbHandlers } from './ipc/mfbHandlers'
 // Ported from Limina Library
 import { registerScanHandlers } from './ipc/scanHandlers'
 import { registerCatalogueHandlers } from './ipc/catalogueHandlers'
@@ -291,6 +289,7 @@ import { registerAuthHandlers } from './ipc/authHandlers'
 import { registerStudioHandlers } from './ipc/studioHandlers'
 import { registerMfbMatchHandlers } from './ipc/mfbMatchHandlers'
 import { registerLibraryAudioHandlers } from './ipc/libraryAudioHandlers'
+import { registerUnsavedGuard, guardWindowClose, confirmUnsaved, approveClose } from './unsavedGuard'
 
 let mainWindow: BrowserWindow | null = null
 let pendingOpenFile: string | null = null
@@ -302,6 +301,8 @@ app.on('open-file', (event, filePath) => {
     mainWindow.webContents.send('session:fileOpened', filePath)
   } else {
     pendingOpenFile = filePath
+    // Running with its window closed: open one, which then loads the file.
+    if (app.isReady()) createWindow()
   }
 })
 
@@ -485,6 +486,11 @@ function createWindow(): void {
     },
   })
 
+  guardWindowClose(mainWindow)
+  // macOS keeps running without a window; drop the dead reference so menu items,
+  // file opens and update events don't reach a destroyed window.
+  mainWindow.on('closed', () => { mainWindow = null })
+
   mainWindow.on('ready-to-show', () => {
     mainWindow!.show()
     mainWindow!.setTitle('Limina Studio')
@@ -555,9 +561,9 @@ app.whenReady().then(() => {
   registerFileHandlers()
   registerAudioHandlers()
   registerFfmpegHandlers(getMainWindow)
+  registerUnsavedGuard()
   registerSessionHandlers(() => createAppMenu().catch(console.error))
   registerPdfHandlers(getMainWindow)
-  registerMfbHandlers()
   // Library data layer
   registerScanHandlers()
   registerCatalogueHandlers()

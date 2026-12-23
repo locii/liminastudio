@@ -1,4 +1,4 @@
-import { createContext, useContext, useRef, useCallback } from 'react'
+import { createContext, useContext, useMemo, useRef, useCallback } from 'react'
 
 interface DragState {
   clipId: string | null
@@ -31,8 +31,11 @@ export function DragProvider({ children }: { children: React.ReactNode }): JSX.E
     return () => listenersRef.current.delete(fn)
   }, [])
 
+  // Stable, so a timeline re-render doesn't re-render every clip through context.
+  const value = useMemo(() => ({ getDragState, setDragState, subscribe }), [getDragState, setDragState, subscribe])
+
   return (
-    <DragContext.Provider value={{ getDragState, setDragState, subscribe }}>
+    <DragContext.Provider value={value}>
       {children}
     </DragContext.Provider>
   )

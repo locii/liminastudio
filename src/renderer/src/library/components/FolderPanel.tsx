@@ -7,6 +7,7 @@ import { runFeatureScan } from '../lib/featureScan'
 import { getMixEngine } from '../lib/mixEngineSingleton'
 import type { MixSession } from '../store/libraryStore'
 import { isInFolder } from '../lib/isInFolder'
+import { formatMinutes } from '../../ui/format'
 
 interface Props {
   onAddFolder: (folderPath?: string) => void
@@ -14,13 +15,6 @@ interface Props {
 }
 
 type PanelMode = 'tags' | 'playlists' | 'sessions' | 'folders'
-
-/** Compact "42m" / "1h 5m" duration label for the session list. */
-function fmtSessionDuration(ms: number): string {
-  const totalMin = Math.round(ms / 60000)
-  if (totalMin < 60) return `${totalMin}m`
-  return `${Math.floor(totalMin / 60)}h ${totalMin % 60}m`
-}
 
 /** Story-structure hour tags shown in sidebar order; counts come from library files */
 const PRESET_HOUR_TAGS = [
@@ -501,7 +495,7 @@ export function FolderPanel({ onAddFolder, onRescan }: Props): JSX.Element {
                 <span className="text-[11px] truncate">{s.name}</span>
               </div>
               <span className="text-[10px] text-gray-500 mt-0.5 pl-5">
-                {new Date(s.startedAt).toLocaleDateString()} · {fmtSessionDuration(s.durationMs)} · {s.played.length} tracks
+                {new Date(s.startedAt).toLocaleDateString()} · {formatMinutes(s.durationMs)} · {s.played.length} tracks
               </span>
             </button>
           ))

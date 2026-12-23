@@ -1,14 +1,7 @@
 import { useLibraryStore } from '../store/libraryStore'
 import type { MfbRefreshItem } from '../store/libraryStore'
-import type { LibraryFile, MfbAudioFeatures } from '../types'
-import { mfbTagNames, reconcileTags, hourPhase, hasRealFeatures, type TagGroups } from './mfbTags'
-
-interface TrackDetail {
-  id: number
-  tags?: TagGroups
-  audio_features?: MfbAudioFeatures
-  album?: { image_url?: string | null } | null
-}
+import type { LibraryFile } from '../types'
+import { mfbTagNames, reconcileTags, hourPhase, hasRealFeatures } from './mfbTags'
 
 let running = false
 let cancelRequested = false
@@ -30,8 +23,8 @@ const REQUEST_GAP_MS = 1000
  *   - audio_features (only when real, not mid-enrichment nulls)
  *   - system tags — added/removed to match the catalogue, while user-added tags
  *     are preserved (see reconcileTags)
- *   - breathwork phase + album art
- * The MFB match itself, notes, and buy links are left untouched.
+ *   - breathwork phase, album art and Bandcamp link
+ * The MFB match itself and notes are left untouched.
  *
  * Publishes a per-track log to `mfbRefresh` (drives the "Syncing" pill + its log
  * modal). Runs as a background job (like reindexing) once per session.
@@ -87,7 +80,7 @@ export async function runMfbRefresh(opts: { force?: boolean } = {}): Promise<voi
       publish(i)
       let ok = false
       try {
-        const detail = (await window.electronAPI.mfbGetTrack(trackId)) as TrackDetail | null
+        const detail = await window.electronAPI.mfbGetTrack(trackId)
         const cur = useLibraryStore.getState().files.find((f) => f.id === id)
         if (detail?.id && cur) {
           const { tags, mfbTags } = reconcileTags(cur.tags, cur.mfbTags, mfbTagNames(detail.tags))
@@ -98,6 +91,7 @@ export async function runMfbRefresh(opts: { force?: boolean } = {}): Promise<voi
           }
           const phase = hourPhase(detail.tags)
           if (phase) patch.breathworkPhase = phase
+          if (detail.streaming?.bandcamp_url) patch.bandcampUrl = detail.streaming.bandcamp_url
           if (detail.album?.image_url) patch.albumImageUrl = detail.album.image_url
           // Stamp the upstream updated_at so the next incremental pass skips this
           // track until it changes again on MFB.

@@ -11,6 +11,10 @@ import { useUIStore } from './uiStore'
 import { useUpdaterStore } from './updaterStore'
 import { useLibraryStore } from './library/store/libraryStore'
 import { useCatalogueBootstrap } from './useCatalogueBootstrap'
+import { AutosaveRestore } from './AutosaveRestore'
+import { requestReplaceMix } from './openGuard'
+import { useAutoSave } from './mix/hooks/useAutoSave'
+import { useUnsavedGuard } from './mix/hooks/useUnsavedGuard'
 import { useLibraryAutoRescan } from './library/useLibraryAutoRescan'
 
 /**
@@ -24,16 +28,18 @@ export default function Root(): JSX.Element {
   const collectionsNonce = useUIStore((s) => s.collectionsNonce)
   useCatalogueBootstrap()
   useLibraryAutoRescan()
+  useAutoSave()
+  useUnsavedGuard()
 
   // Opening a .limina file from the OS (double-click / "open with") always lands
   // in Mix Mode. Registered here at the umbrella level so it fires no matter
   // which surface is showing; Mix Mode consumes the stashed path and loads it.
   useEffect(() => {
-    return window.electronAPI.onFileOpened((filePath) => {
+    return window.electronAPI.onFileOpened((filePath) => requestReplaceMix(() => {
       useUIStore.getState().setPendingMixOpenPath(filePath)
       useLibraryStore.getState().exitMixMode()
       useUIStore.getState().setSurface('mix')
-    })
+    }))
   }, [])
 
   // Auto-update progress, at the umbrella level so it's caught on every surface
@@ -94,6 +100,7 @@ export default function Root(): JSX.Element {
       {view}
       <NavConfirmModal />
       <OverwriteModal />
+      <AutosaveRestore />
       <QuickJump />
       <LibraryHealthDialog />
     </>
