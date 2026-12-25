@@ -3,6 +3,7 @@ import { mfbTrackUrl } from '../types'
 import type { MfbTrackDetail } from '../types'
 import { useLibraryStore } from '../store/libraryStore'
 import { matchPatch } from '../lib/mfbMatch'
+import { PRO_LIBRARY_MESSAGE, isProRequired } from '../../proRequired'
 import type { MfbRankResult } from '../../../../preload/index.d'
 
 interface SearchResult { id: number; title: string; artist: string; album: string }
@@ -70,7 +71,7 @@ export function TrackLookup({ fileId, fileName, artist, folderArtist, folderAlbu
       setDetail(data)
       setStatus('done')
     } catch (e) {
-      setErrorMsg(String(e))
+      setErrorMsg(isProRequired(e) ? PRO_LIBRARY_MESSAGE : String(e))
       setStatus('error')
     }
   }
@@ -91,7 +92,7 @@ export function TrackLookup({ fileId, fileName, artist, folderArtist, folderAlbu
         <span className="text-[10px] text-gray-500 uppercase tracking-wider font-medium">Music for Breathwork Match</span>
         <div className="flex flex-col gap-2 rounded border border-surface-border bg-surface-base/50 px-3 py-3">
           <p className="text-[11px] text-gray-500 leading-relaxed">
-            Sign in to match this track against the Music for Breathwork catalogue and unlock phase tags, audio features, and artist data.
+            Sign in to match this track with Music for Breathwork and unlock phase tags, audio features, and artist data. Matching against the full library needs Pro.
           </p>
           <button
             type="button"

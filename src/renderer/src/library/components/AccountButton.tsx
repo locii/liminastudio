@@ -298,7 +298,7 @@ export function AccountButton({ menuItems, pendingCount = 0, onApplyPending }: {
             </div>
             <div className="flex flex-col gap-4 mt-1">
               {[
-                { icon: '◎', label: 'Catalogue matching' },
+                { icon: '◎', label: 'Catalogue matching (full library with Pro)' },
                 { icon: '◈', label: 'Phase tags & colour coding' },
                 { icon: '◇', label: 'Audio features & intensity scores' },
                 { icon: '◉', label: 'Playlist sync' },
@@ -380,7 +380,7 @@ export function AccountButton({ menuItems, pendingCount = 0, onApplyPending }: {
 
             <p className="text-[11px] text-gray-600 leading-relaxed">
               Opens your browser to authorize securely — Limina Studio never sees your password.
-              Your account unlocks catalogue matching, phase tags, audio features, and playlist sync.
+              Your account unlocks matching, phase tags, audio features, and playlist sync. Matching against the full library needs Pro.
             </p>
 
             <div className="flex items-center gap-3 mt-auto pt-4 border-t border-surface-border">

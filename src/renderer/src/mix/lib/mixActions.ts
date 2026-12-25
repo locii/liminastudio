@@ -5,6 +5,7 @@ import { matchLoudnessAll } from '../utils/autoGain'
 import { clipName, finishAddingClip } from './addClip'
 import { metadataFromTrack } from './clipMetadata'
 import { rebuildWaveform } from './waveforms'
+import { PRO_LIBRARY_MESSAGE, isProRequired } from '../../proRequired'
 
 const toast = useToastStore.getState().add
 
@@ -63,13 +64,19 @@ export async function syncAllMfb(): Promise<void> {
   if (matched.length === 0) { toast('No MFB-linked clips to sync', 'info'); return }
   toast(`Syncing MFB data for ${matched.length} clip${matched.length !== 1 ? 's' : ''}…`, 'info')
   let done = 0
+  let needPro = 0
   for (const clip of matched) {
     try {
       useSessionStore.getState().updateClip(clip.id, metadataFromTrack(await window.electronAPI.mfbGetTrack(clip.mfbTrackId!)))
       done++
-    } catch { /* skip per-clip failures */ }
+    } catch (err) {
+      // Skip per-clip failures.
+      if (isProRequired(err)) needPro++
+    }
   }
-  toast(`Synced MFB data for ${done} clip${done !== 1 ? 's' : ''}`, 'success')
+  const synced = `Synced MFB data for ${done} clip${done !== 1 ? 's' : ''}`
+  if (needPro > 0) toast(`${synced}. ${needPro} not synced: ${PRO_LIBRARY_MESSAGE}`, 'info', 7000)
+  else toast(synced, 'success')
 }
 
 /** Save the waveforms of the mix as a JSON file. */

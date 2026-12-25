@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useLibraryStore } from '../store/libraryStore'
 import { fetchAndApplyTrack } from '../lib/fetchTrack'
+import { PRO_LIBRARY_MESSAGE } from '../../proRequired'
+import { LockIcon } from './session/ProUpsell'
 import { formatDuration, formatFileSize } from '../../ui/format'
 import { WaveformPreview } from './WaveformPreview'
 import { TrackLookup } from './TrackLookup'
@@ -47,7 +49,7 @@ export function PropertiesPanel(): JSX.Element {
   const showNotice = (message: string): void => setNotice({ message })
   useEffect(() => {
     if (!notice) return
-    const t = setTimeout(() => setNotice(null), 3000)
+    const t = setTimeout(() => setNotice(null), notice.message === PRO_LIBRARY_MESSAGE ? 7000 : 3000)
     return () => clearTimeout(t)
   }, [notice])
 
@@ -80,9 +82,11 @@ export function PropertiesPanel(): JSX.Element {
 
       {notice && (
         <div role="status" className="mx-3 mt-2 px-2.5 py-1.5 rounded border border-accent/30 bg-accent/8 flex items-center gap-1.5 shrink-0">
-          <svg className="w-3 h-3 text-accent shrink-0" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M2 6l3 3 5-5" />
-          </svg>
+          {notice.message === PRO_LIBRARY_MESSAGE ? <LockIcon /> : (
+            <svg className="w-3 h-3 text-accent shrink-0" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2 6l3 3 5-5" />
+            </svg>
+          )}
           <span className="text-[10px] text-accent">{notice.message}</span>
         </div>
       )}

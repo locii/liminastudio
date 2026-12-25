@@ -147,3 +147,7 @@ decision or hit a limitation)
   `library/lib/fileColumns.ts`; add a column there and a case in `FileRow`'s `Cell`.
 - [2026-12-23] Decision: every modal uses `ui/Dialog.tsx`, which traps focus and closes on
   Escape. Workspace shortcuts must check `isDialogOpen()` so keys don't act behind a dialog.
+- [2026-12-26] Decision: a free account can open only the tracks in its own playlists and ones
+  it added. `mfbTrack` in `src/main/mfbClient.ts` turns the service's 403 into `PRO_REQUIRED`;
+  check it with `isProRequired` and show `PRO_LIBRARY_MESSAGE` (`src/renderer/src/proRequired.ts`).
+  The app can't tell a free account from a real non-match, so don't guess in matching results.

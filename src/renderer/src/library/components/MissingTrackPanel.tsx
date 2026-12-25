@@ -4,6 +4,7 @@ import { matchPatch } from '../lib/mfbMatch'
 import { mfbTrackUrl, appleMusicDeepLink } from '../types'
 import type { LibraryFile } from '../types'
 import { formatFileSize } from '../../ui/format'
+import { PRO_LIBRARY_MESSAGE, isProRequired } from '../../proRequired'
 
 export function MissingTrackPanel(): JSX.Element {
   const selectedMissingTrackId = useLibraryStore((s) => s.selectedMissingTrackId)
@@ -110,7 +111,7 @@ export function MissingTrackPanel(): JSX.Element {
         selectFile(resolvedFileId!)
       }, 800)
     } catch (err) {
-      setApplyError(err instanceof Error ? err.message : 'Something went wrong — check your connection and try again.')
+      setApplyError(isProRequired(err) ? PRO_LIBRARY_MESSAGE : err instanceof Error ? err.message : 'Something went wrong — check your connection and try again.')
     } finally {
       setApplying(false)
     }

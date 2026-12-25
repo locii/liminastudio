@@ -11,7 +11,8 @@ export interface MfbRefreshItem {
   fileId: string
   fileName: string
   title: string
-  status: 'queued' | 'syncing' | 'synced' | 'failed'
+  /** `needsPro`: outside what this free account can open; the file keeps its data. */
+  status: 'queued' | 'syncing' | 'synced' | 'failed' | 'needsPro'
 }
 
 /** Earliest of two ISO date strings, ignoring empty/invalid ones. */

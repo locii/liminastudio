@@ -49,7 +49,7 @@ export const LIBRARY_STEPS: TourStep[] = [
   {
     id: 'mfb-matching',
     title: 'Music for Breathwork Matching',
-    body: 'Limina automatically matches your files to the Music for Breathwork catalogue and enriches them with artist info, audio features, and breathwork tags. Matched files show a "pending" badge — click it to apply just that track, or use Apply All in the toolbar to stamp everything at once.',
+    body: 'Limina automatically matches your files to the Music for Breathwork catalogue and enriches them with artist info, audio features, and breathwork tags. The full library needs Pro; a free account matches the tracks in your own playlists. Matched files show a "pending" badge — click it to apply just that track, or use Apply All in the toolbar to stamp everything at once.',
     placement: 'center',
   },
   {

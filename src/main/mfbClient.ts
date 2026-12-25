@@ -2,6 +2,7 @@ import { app, safeStorage } from 'electron'
 import { request } from 'https'
 import { join } from 'path'
 import { promises as fs } from 'fs'
+import type { MfbTrackDetail } from '../shared/types'
 
 /** The Music for Breathwork API: sign-in token and requests. All calls go here. */
 
@@ -69,6 +70,17 @@ export async function mfbRequest<T>(method: Method, path: string, opts: RequestO
     console.warn(`[mfb] 429 — retrying in ${waitMs}ms`)
     await new Promise((r) => setTimeout(r, waitMs))
     return send<T>(method, path, opts)
+  }
+}
+
+/** One track's details. Fails with PRO_REQUIRED if this account can't open it. */
+export async function mfbTrack(id: number, token: string | null, retryWaitMs?: number): Promise<MfbTrackDetail> {
+  try {
+    return await mfbRequest<MfbTrackDetail>('GET', `/tracks/${id}`, { token, retryWaitMs })
+  } catch (err) {
+    // Free accounts can open only the tracks in their own playlists and ones they added.
+    if (err instanceof MfbError && err.status === 403) throw new MfbError('PRO_REQUIRED', 403)
+    throw err
   }
 }
 

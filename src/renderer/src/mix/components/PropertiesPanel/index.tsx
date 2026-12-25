@@ -7,6 +7,8 @@ import { showFilePathInLibrary } from '../../../navigate'
 import { autoGainFor } from '../../utils/autoGain'
 import { metadataFromTrack } from '../../lib/clipMetadata'
 import { ipcErrorMessage } from '../../../ipcError'
+import { PRO_LIBRARY_MESSAGE, isProRequired } from '../../../proRequired'
+import { useToastStore } from '../../store/toastStore'
 import type { MfbSearchResult } from '../../../library/types'
 import { formatTenths } from '../../../ui/format'
 import { ConfirmDialog, Dialog } from '../../../ui/Dialog'
@@ -93,6 +95,7 @@ export function PropertiesPanel(): JSX.Element {
       setTimeout(() => setSyncDone(false), 2000)
     } catch (err) {
       console.error('[mfb:sync]', err)
+      if (isProRequired(err)) useToastStore.getState().add(PRO_LIBRARY_MESSAGE, 'info', 7000)
     } finally {
       setSyncPending(false)
     }

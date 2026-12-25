@@ -2,7 +2,7 @@ import { createServer, request as httpRequest } from 'http'
 import type { IncomingMessage, RequestOptions, Server, ServerResponse } from 'http'
 import type { AddressInfo } from 'net'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mfbRequest } from './mfbClient'
+import { mfbRequest, mfbTrack } from './mfbClient'
 
 vi.mock('electron', () => ({ app: { getPath: () => '/nowhere' }, safeStorage: {} }))
 // Send the real requests to a local server instead of the live service.
@@ -53,5 +53,11 @@ describe('mfbRequest', () => {
     await expect(mfbRequest('GET', '/tracks', { token: 'old' })).rejects.toThrow(/^NOT_AUTHENTICATED$/)
     await expect(mfbRequest('POST', '/auth/login', { body: {} })).rejects.toThrow(/^Wrong password\.$/)
     await expect(mfbRequest('POST', '/auth/login', { body: {} })).rejects.toThrow(/^HTTP 403$/)
+  })
+  it('says when a track needs Pro, but not for other failures', async () => {
+    replies = [reply(403, '{"message":"The full track library is part of Music for Breathwork Pro."}'), reply(404, ''), reply(200, '{"id":5}')]
+    await expect(mfbTrack(5, 't')).rejects.toThrow(/^PRO_REQUIRED$/)
+    await expect(mfbTrack(5, 't')).rejects.toThrow(/^HTTP 404/)
+    expect(await mfbTrack(5, 't')).toEqual({ id: 5 })
   })
 })

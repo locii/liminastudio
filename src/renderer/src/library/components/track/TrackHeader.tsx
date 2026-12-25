@@ -3,6 +3,7 @@ import { useLibraryStore } from '../../store/libraryStore'
 import type { LibraryFile } from '../../types'
 import { mfbTrackUrl } from '../../types'
 import { fetchAndApplyTrack } from '../../lib/fetchTrack'
+import { PRO_LIBRARY_MESSAGE, isProRequired } from '../../../proRequired'
 import { syncLibraryToMfb } from '../../lib/syncLibrary'
 import { CloseButton } from '../../../ui/CloseButton'
 
@@ -44,7 +45,10 @@ export function TrackHeader({ file, albumImageUrl, onImport, onNotice }: Props):
     setRefetching(true)
     try {
       if (await fetchAndApplyTrack(file.id, trackId)) onNotice('Track data updated from Music for Breathwork')
-    } catch { /* offline or signed out: keep what we have */ } finally {
+    } catch (err) {
+      // Offline or signed out: keep what we have.
+      if (isProRequired(err)) onNotice(PRO_LIBRARY_MESSAGE)
+    } finally {
       setRefetching(false)
     }
   }

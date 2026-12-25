@@ -38,7 +38,7 @@ export interface SpotifyImportResult {
   id: number | null
   spotify_id?: string
   enriching?: boolean
-  reason?: 'no_spotify_match' | 'exists_private'
+  reason?: 'no_spotify_match' | 'exists_private' | 'pro_required'
 }
 
 export interface AudioFileMeta {
@@ -205,7 +205,8 @@ export interface ElectronAPI {
   mfbMatchTracks: (entries: MfbMatchEntry[]) => Promise<MfbMatchResult[]>
   mfbRankMatches: (entry: MfbMatchEntry) => Promise<MfbRankResult[]>
   mfbClearCatalogue: () => Promise<void>
-  mfbGetUpdatedMap: () => Promise<Record<number, string>>
+  /** Every track this account can open. A free account's list is short, or empty. */
+  mfbGetUpdatedMap: () => Promise<Record<number, string | null>>
   spotifySearch: (q: string) => Promise<{ candidates: SpotifySearchCandidate[]; error?: string }>
   spotifyImport: (entry: SpotifyImportEntry) => Promise<SpotifyImportResult>
   listSystemPresets: () => Promise<SessionPresetDTO[]>

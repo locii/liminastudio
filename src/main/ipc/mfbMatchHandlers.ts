@@ -1,9 +1,9 @@
 import { ipcMain } from 'electron'
 import { inTurn } from '../inTurn'
-import { loadToken, mfbRequest, requireToken } from '../mfbClient'
+import { loadToken, mfbRequest, mfbTrack, requireToken } from '../mfbClient'
 import { bestMatch, rankMatches } from '../trackMatcher'
 import type { CatalogueTrack, MatchEntry } from '../trackMatcher'
-import type { MfbSearchResult, MfbTrackDetail, SpotifySearchCandidate } from '../../shared/types'
+import type { MfbSearchResult, SpotifySearchCandidate } from '../../shared/types'
 
 /** Matching runs in the background, so it can wait out the service's whole
  *  one-minute limit instead of recording a match without its tags. */
@@ -62,7 +62,7 @@ export function registerMfbMatchHandlers(): void {
 
   ipcMain.handle('mfb:getTrack', async (_, id: number) => {
     const token = await requireToken()
-    return mfbRequest<MfbTrackDetail>('GET', `/tracks/${id}`, { token })
+    return mfbTrack(id, token)
   })
 
   ipcMain.handle('mfb:matchTracks', async (_, entries: MatchEntry[]) => {
@@ -86,7 +86,7 @@ export function registerMfbMatchHandlers(): void {
 
     const matched = await inTurn(found, MATCH_REQUEST_GAP_MS, async ({ entry, bestTrack, bestScore }) => {
       try {
-        const full = await mfbRequest<MfbTrackDetail>('GET', `/tracks/${bestTrack.id}`, { token, retryWaitMs: MATCH_RETRY_WAIT_MS })
+        const full = await mfbTrack(bestTrack.id, token, MATCH_RETRY_WAIT_MS)
         return {
           id: entry.id,
           track: {
@@ -182,11 +182,11 @@ export function registerMfbMatchHandlers(): void {
   })
 
   // Lightweight change-map for the renderer's incremental MFB resync:
-  // { trackId: updated_at }. Reuses the hourly catalogue cache (no extra fetch).
+  // { trackId: updated_at } for every track this account can open. Reuses the hourly catalogue cache (no extra fetch).
   ipcMain.handle('mfb:getUpdatedMap', async () => {
     const catalogue = await getCatalogue()
-    const map: Record<number, string> = {}
-    for (const t of catalogue) if (t.updated_at) map[t.id] = t.updated_at
+    const map: Record<number, string | null> = {}
+    for (const t of catalogue) map[t.id] = t.updated_at ?? null
     return map
   })
 }

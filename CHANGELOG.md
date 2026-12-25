@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **The full track library is now part of Pro** — Matching your files against the full Music for Breathwork library needs Music for Breathwork Pro. With a free account, Limina matches against the tracks in your own playlists. Files you've already matched keep their tags and values, and the app tells you when a track needs Pro instead of showing an error code.
+- **Import problems are shown** — When a track can't be imported from "Find or add on Music for Breathwork", the window now says why. Before, it said nothing.
+
 ## v1.5.0
 
 - **Your work is safer** — Quitting, closing the window, installing an update, or opening another mix now asks about unsaved changes first. If the app closes unexpectedly, your unsaved mix is offered back at the next launch. "Open in Mix" and Import no longer remember the previous mix's file, so ⌘S can't save the new set over the old one, and cancelling "Save first" really does stop.

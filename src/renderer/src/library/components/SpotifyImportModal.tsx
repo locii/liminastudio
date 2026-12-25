@@ -3,6 +3,7 @@ import type { SpotifySearchCandidate } from '../types'
 import { formatDuration } from '../../ui/format'
 import { Dialog } from '../../ui/Dialog'
 import { CloseButton } from '../../ui/CloseButton'
+import { PRO_LIBRARY_MESSAGE, isProRequired } from '../../proRequired'
 
 interface Props {
   /** Seed the query and show a duration reference for the user to match against. */
@@ -67,15 +68,17 @@ export function SpotifyImportModal({ fileName, artist, folderArtist, duration, o
         await onImported(res.id)
         onClose()
       } else {
-        setError(res?.reason === 'exists_private'
-          ? 'That track is privately owned by another user.'
-          : 'Could not import that track.')
+        setError(res?.reason === 'pro_required'
+          ? PRO_LIBRARY_MESSAGE
+          : res?.reason === 'exists_private'
+            ? 'That track is privately owned by another user.'
+            : 'Could not import that track.')
         setStatus('idle')
         setImportingId(null)
       }
     } catch (err) {
       const m = err instanceof Error ? err.message : ''
-      setError(m.includes('429') ? 'Music for Breathwork is busy — try again in a few seconds.' : 'Import failed — please try again.')
+      setError(isProRequired(err) ? PRO_LIBRARY_MESSAGE : m.includes('429') ? 'Music for Breathwork is busy — try again in a few seconds.' : 'Import failed — please try again.')
       setStatus('idle')
       setImportingId(null)
     }
@@ -118,10 +121,12 @@ export function SpotifyImportModal({ fileName, artist, folderArtist, duration, o
         </button>
       </form>
 
+      {/* Search or import problem, kept above the list so it shows however far it's scrolled */}
+      {error && <p role="alert" className="px-4 py-3 text-[11px] text-yellow-500 leading-relaxed shrink-0">{error}</p>}
+
       {/* Results */}
       <div className="overflow-y-auto flex-1 min-h-0">
         {status === 'searching' && <p className="px-4 py-4 text-[11px] text-gray-500">Searching…</p>}
-        {status === 'error' && <p className="px-4 py-4 text-[11px] text-yellow-500">{error}</p>}
         {status !== 'searching' && status !== 'error' && candidates.length === 0 && (
           <p className="px-4 py-4 text-[11px] text-gray-500">No results — try refining the search.</p>
         )}

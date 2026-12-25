@@ -2,6 +2,8 @@ import { useLibraryStore } from '../store/libraryStore'
 import type { MfbRefreshItem } from '../store/libraryStore'
 import { Dialog } from '../../ui/Dialog'
 import { CloseButton } from '../../ui/CloseButton'
+import { PRO_LIBRARY_MESSAGE } from '../../proRequired'
+import { LockIcon } from './session/ProUpsell'
 
 interface Props {
   onClose: () => void
@@ -25,6 +27,7 @@ const STATUS_ICON: Record<MfbRefreshItem['status'], JSX.Element> = {
       <path d="M3 3l6 6M9 3l-6 6" />
     </svg>
   ),
+  needsPro: <LockIcon />,
   queued: (
     <svg className="w-3 h-3 text-gray-500 shrink-0" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
       <circle cx="6" cy="6" r="4" />
@@ -37,6 +40,7 @@ export function SyncLog({ onClose, onSelectFile }: Props): JSX.Element {
 
   const synced = items.filter((i) => i.status === 'synced').length
   const failed = items.filter((i) => i.status === 'failed').length
+  const needsPro = items.filter((i) => i.status === 'needsPro').length
   const queued = items.filter((i) => i.status === 'queued').length
 
   return (
@@ -50,7 +54,7 @@ export function SyncLog({ onClose, onSelectFile }: Props): JSX.Element {
         <span className="text-[11px] font-semibold text-gray-300 uppercase tracking-wider">MFB Sync Log</span>
         <div className="flex gap-3 items-center">
           <span className="text-[10px] text-gray-500 tabular-nums">
-            {running ? `${done}/${total} · ` : ''}{synced} synced{failed > 0 ? ` · ${failed} failed` : ''}{queued > 0 ? ` · ${queued} queued` : ''}
+            {running ? `${done}/${total} · ` : ''}{synced} synced{failed > 0 ? ` · ${failed} failed` : ''}{needsPro > 0 ? ` · ${needsPro} need Pro` : ''}{queued > 0 ? ` · ${queued} queued` : ''}
           </span>
           <CloseButton onClick={onClose} size="w-3 h-3" />
         </div>
@@ -60,6 +64,9 @@ export function SyncLog({ onClose, onSelectFile }: Props): JSX.Element {
         <p className="px-4 pt-3 pb-1 text-[10px] text-gray-500 uppercase tracking-wider">
           Refreshing audio features &amp; tags — {total}
         </p>
+        {needsPro > 0 && (
+          <p className="px-4 pb-1 text-[10px] text-gray-500 leading-relaxed">{PRO_LIBRARY_MESSAGE} Your saved tags and values are kept.</p>
+        )}
         {items.map((it) => (
           <div
             key={it.fileId}
