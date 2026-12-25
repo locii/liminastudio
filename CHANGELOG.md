@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.6.0
 
 - **Matching and playlist sync are now part of Pro** — Matching your files to the Music for Breathwork library, and syncing your playlists into Limina, need Music for Breathwork Pro. Pro included with a course counts too. If your Pro ends, files still match to tracks in playlists you've already built. Files you've already matched keep their tags and values, and the app tells you when a track needs Pro instead of showing an error code.
 - **Import problems are shown** — When a track can't be imported from "Find or add on Music for Breathwork", the window now says why. Before, it said nothing.
