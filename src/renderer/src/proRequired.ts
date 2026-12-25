@@ -1,6 +1,6 @@
-/** Shown when a free account asks for a track outside its own playlists. */
+/** Shown when an account without Pro asks for a track it can't open. */
 export const PRO_LIBRARY_MESSAGE =
-  'The full track library is part of Music for Breathwork Pro. A free account can use the tracks in your own playlists.'
+  "The Music for Breathwork track library needs Pro. If your Pro ends, you can still use tracks in playlists you've already built."
 
 /** True if the service refused a track because the account doesn't have Pro. */
 export function isProRequired(err: unknown): boolean {

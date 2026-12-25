@@ -293,12 +293,12 @@ export function AccountButton({ menuItems, pendingCount = 0, onApplyPending }: {
           {/* Left — benefits panel */}
           <div className="flex flex-col gap-5 p-8 w-60 shrink-0 bg-surface-base border-r border-surface-border">
             <div className="flex flex-col gap-1">
-              <span className="text-[11px] uppercase tracking-widest text-gray-500">Unlock with</span>
+              <span className="text-[11px] uppercase tracking-widest text-gray-500">Unlock with Pro</span>
               <span className="text-[14px] font-semibold text-gray-300 leading-snug">Music for Breathwork</span>
             </div>
             <div className="flex flex-col gap-4 mt-1">
               {[
-                { icon: '◎', label: 'Catalogue matching (full library with Pro)' },
+                { icon: '◎', label: 'Catalogue matching' },
                 { icon: '◈', label: 'Phase tags & colour coding' },
                 { icon: '◇', label: 'Audio features & intensity scores' },
                 { icon: '◉', label: 'Playlist sync' },
@@ -380,7 +380,7 @@ export function AccountButton({ menuItems, pendingCount = 0, onApplyPending }: {
 
             <p className="text-[11px] text-gray-600 leading-relaxed">
               Opens your browser to authorize securely — Limina Studio never sees your password.
-              Your account unlocks matching, phase tags, audio features, and playlist sync. Matching against the full library needs Pro.
+              Matching your files to the library and syncing playlists need Music for Breathwork Pro.
             </p>
 
             <div className="flex items-center gap-3 mt-auto pt-4 border-t border-surface-border">

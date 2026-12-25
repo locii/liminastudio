@@ -92,7 +92,7 @@ export function TrackLookup({ fileId, fileName, artist, folderArtist, folderAlbu
         <span className="text-[10px] text-gray-500 uppercase tracking-wider font-medium">Music for Breathwork Match</span>
         <div className="flex flex-col gap-2 rounded border border-surface-border bg-surface-base/50 px-3 py-3">
           <p className="text-[11px] text-gray-500 leading-relaxed">
-            Sign in to match this track with Music for Breathwork and unlock phase tags, audio features, and artist data. Matching against the full library needs Pro.
+            Sign in with Music for Breathwork Pro to match this track to the library and add phase tags, audio features, and artist data.
           </p>
           <button
             type="button"

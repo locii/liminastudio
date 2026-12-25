@@ -137,7 +137,7 @@ export function LibraryHealthDialog(): JSX.Element | null {
           title="Unlinked"
           count={stats.unlinked}
           good={stats.unlinked === 0}
-          desc={userAccount ? 'Not matched to the Music for Breathwork catalogue yet. Matching runs in the background; review them in the Library.' : 'Sign in to match tracks to the Music for Breathwork catalogue.'}
+          desc={userAccount ? 'Not matched to the Music for Breathwork catalogue yet. Matching runs in the background; review them in the Library.' : 'Sign in with Music for Breathwork Pro to match tracks to the catalogue.'}
           action={stats.unlinked > 0 ? { label: 'Show unlinked', onClick: showUnlinked } : undefined}
         />
         <HealthRow
